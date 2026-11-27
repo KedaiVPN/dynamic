@@ -70,7 +70,7 @@ assert_contains slowdns.sh 'SLOWDNS_UDP_ADDR'
 assert_contains slowdns.sh 'slowdns-linux-amd64'
 [[ -f slowdns-linux-amd64 ]]
 [[ ! -e slowdns-linux-amd64.tar.gz ]]
-[[ "$(sha256sum slowdns-linux-amd64 | awk '{print $1}')" == 'a9d19e39ae23261628e8f21dac79548b31dceb45f959017bc50300e7ebfcad7d' ]]
+[[ "$(sha256sum slowdns-linux-amd64 | awk '{print $1}')" == '4a455c89e219cc7d045beaf425f3870a023056bbe593aeb9be55f2f2948f98b7' ]]
 
 if grep -nE 'SLOWDNS_PACKAGE|tar -xzf|slowdns-linux-amd64\.tar\.gz' slowdns.sh >/dev/null; then
     echo 'FAIL: manager must distribute only the audited runtime binary, not the vendor archive/installer bundle' >&2

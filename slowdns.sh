@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Official HTTP Custom SlowDNS package manager.
-# The bundled package is the ePro release compatible with HC 8.0.10.914.
+# The bundled package is the ePro release compatible with HC 8.1.5.942.
 SLOWDNS_DIR=${SLOWDNS_DIR:-/root/slowdns}
 SLOWDNS_LEGACY_DIR=${SLOWDNS_LEGACY_DIR:-/etc/slowdns}
 SLOWDNS_ENV_FILE=${SLOWDNS_ENV_FILE:-$SLOWDNS_DIR/slowdns.env}
@@ -11,7 +11,7 @@ SLOWDNS_KEY=${SLOWDNS_KEY:-$SLOWDNS_DIR/server.key}
 SLOWDNS_PUB=${SLOWDNS_PUB:-$SLOWDNS_DIR/server.pub}
 SLOWDNS_SERVICE=${SLOWDNS_SERVICE:-/etc/systemd/system/slowdns.service}
 SLOWDNS_BINARY_URL=${SLOWDNS_BINARY_URL:-https://raw.githubusercontent.com/KedaiVPN/dynamic/main/slowdns-linux-amd64}
-SLOWDNS_BINARY_SHA256=${SLOWDNS_BINARY_SHA256:-a9d19e39ae23261628e8f21dac79548b31dceb45f959017bc50300e7ebfcad7d}
+SLOWDNS_BINARY_SHA256=${SLOWDNS_BINARY_SHA256:-4a455c89e219cc7d045beaf425f3870a023056bbe593aeb9be55f2f2948f98b7}
 SLOWDNS_RESOLVER=${SLOWDNS_RESOLVER:-1.1.1.1:53}
 SLOWDNS_UPSTREAM=${SLOWDNS_UPSTREAM:-127.0.0.1:10053}
 if [[ "$SLOWDNS_SERVICE" == "/etc/systemd/system/slowdns.service" ]]; then

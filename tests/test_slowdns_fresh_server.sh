@@ -46,7 +46,7 @@ EOF
 cat > "$TMP/bin/sha256sum" <<'EOF'
 #!/usr/bin/env bash
 if [[ "${1:-}" == */slowdns.* ]]; then
-  printf '%s  %s\n' 'a9d19e39ae23261628e8f21dac79548b31dceb45f959017bc50300e7ebfcad7d' "$1"
+  printf '%s  %s\n' '4a455c89e219cc7d045beaf425f3870a023056bbe593aeb9be55f2f2948f98b7' "$1"
 else
   /usr/bin/sha256sum "$@"
 fi
