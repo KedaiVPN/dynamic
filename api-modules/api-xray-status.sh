@@ -18,6 +18,7 @@ fi
 limit_dir="/etc/xray/limit"
 limit_file="${limit_dir}/${protocol}"
 lock_file="${limit_dir}/lock-${protocol}"
+iplock_file="${limit_dir}/iplock-${protocol}"
 usage_file="${limit_dir}/usage-${protocol}"
 
 get_stat_value() {
@@ -87,6 +88,13 @@ if [[ -z "$user_data" && -f "$lock_file" ]]; then
     user_data=$(grep -w "^$user" "$lock_file" | head -n 1)
     if [[ -n "$user_data" ]]; then
         status_account="LOCKED"
+    fi
+fi
+
+if [[ -f "$iplock_file" ]] && grep -q "^$user " "$iplock_file"; then
+    status_account="LOCKED"
+    if [[ -z "$user_data" ]]; then
+        user_data=$(grep -w "^$user" "$iplock_file" | head -n 1)
     fi
 fi
 

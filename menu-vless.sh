@@ -169,9 +169,12 @@ NUMBER_OF_CLIENTS=$(grep -c -E "^#vlsg " "/etc/xray/config.json")
     exp=$(grep -wE "^#vlsg $user" "/etc/xray/config.json" | cut -d ' ' -f 3 | sort | uniq)
     if [[ -z "$exp" ]]; then
         # Jika user tidak ada di config.json (karena sedang dilock), ambil exp dari limit/lock file
-        exp=$(grep "^$user " "/etc/xray/limit/lock-vless" | awk '{print $3}')
+        exp=$(grep "^$user " "/etc/xray/limit/lock-vless" 2>/dev/null | awk '{print $3}')
         if [[ -z "$exp" ]]; then
-            exp=$(grep "^$user " "/etc/xray/limit/vless" | awk '{print $3}')
+            exp=$(grep "^$user " "/etc/xray/limit/iplock-vless" 2>/dev/null | awk '{print $3}')
+        fi
+        if [[ -z "$exp" ]]; then
+            exp=$(grep "^$user " "/etc/xray/limit/vless" 2>/dev/null | awk '{print $3}')
         fi
     fi
     now_ts=$(date +%s)
@@ -193,10 +196,17 @@ NUMBER_OF_CLIENTS=$(grep -c -E "^#vlsg " "/etc/xray/config.json")
     limit_dir="/etc/xray/limit"
     limit_file="${limit_dir}/vless"
     lock_file="${limit_dir}/lock-vless"
+    iplock_file="${limit_dir}/iplock-vless"
+    ip_limit_file="${limit_dir}/ip-vless"
+    lastunlock_file="${limit_dir}/lastunlock-vless"
     mkdir -p "$limit_dir"
-    touch "$limit_file" "$lock_file"
+    touch "$limit_file" "$lock_file" "$iplock_file" "$ip_limit_file" "$lastunlock_file"
 
-    # Check if user is locked
+    cur_ip_limit=$(xray_resolve_ip_limit vless "$user" "$limit_dir")
+    sed -i "/^$user /d" "$ip_limit_file"
+    echo "$user $cur_ip_limit" >> "$ip_limit_file"
+
+    # Check if user is locked (bandwidth or multi-login IP)
     if grep -q "^$user " "$lock_file"; then
         uuid=$(grep "^$user " "$lock_file" | awk '{print $2}')
         # Update limit file with new quota and 0 usage (and copy the locked user back to limit file)
@@ -211,6 +221,16 @@ NUMBER_OF_CLIENTS=$(grep -c -E "^#vlsg " "/etc/xray/config.json")
 
         # Remove from lock
         sed -i "/^$user /d" "$lock_file"
+    elif grep -q "^$user " "$iplock_file"; then
+        uuid=$(grep "^$user " "$iplock_file" | awk '{print $2}')
+        sed -i "/^$user /d" "$iplock_file"
+        sed -i "/^$user /d" "$lastunlock_file"
+        echo "$user $(date +%s)" >> "$lastunlock_file"
+        sed -i '/#vless$/a\#vls '"$user $exp4"'\
+},{"id": "'""$uuid""'","email": "'""$user""'"' /etc/xray/config.json
+        sed -i '/#vlessgrpc$/a\#vlsg '"$user $exp4"'\
+},{"id": "'""$uuid""'","email": "'""$user""'"' /etc/xray/config.json
+        awk -v user="$user" -v e="$exp4" -v q="$quota" 'BEGIN{OFS=" "} $1==user{$3=e; $4=q; $5=0} {print}' "$limit_file" > "${limit_file}.tmp" && mv "${limit_file}.tmp" "$limit_file"
     else
         # Update quota & expiry and reset usage to 0 in limit file for active users
         awk -v user="$user" -v e="$exp4" -v q="$quota" 'BEGIN{OFS=" "} $1==user{$3=e; $4=q; $5=0} {print}' "$limit_file" > "${limit_file}.tmp" && mv "${limit_file}.tmp" "$limit_file"
@@ -267,9 +287,12 @@ sed -i "/^#vls $user $exp/,/^},{/d" /etc/xray/config.json
 limit_dir="/etc/xray/limit"
 limit_file="${limit_dir}/vless"
 lock_file="${limit_dir}/lock-vless"
+iplock_file="${limit_dir}/iplock-vless"
+ip_limit_file="${limit_dir}/ip-vless"
+lastunlock_file="${limit_dir}/lastunlock-vless"
 mkdir -p "$limit_dir"
-touch "$limit_file" "$lock_file"
-sed -i "/^$user /d" "$limit_file" "$lock_file"
+touch "$limit_file" "$lock_file" "$iplock_file" "$ip_limit_file" "$lastunlock_file"
+sed -i "/^$user /d" "$limit_file" "$lock_file" "$iplock_file" "$ip_limit_file" "$lastunlock_file"
 sed -i "/^$user vless /d" /etc/expired-users.db 2>/dev/null
 systemctl restart xray.service
 service cron restart
@@ -291,10 +314,31 @@ function unlockws() {
 clear && printf '\033[3J'
 limit_dir="/etc/xray/limit"
 lock_file="${limit_dir}/lock-vless"
+iplock_file="${limit_dir}/iplock-vless"
+ip_limit_file="${limit_dir}/ip-vless"
+lastunlock_file="${limit_dir}/lastunlock-vless"
 limit_file="${limit_dir}/vless"
 mkdir -p "$limit_dir"
-touch "$lock_file" "$limit_file"
-NUMBER_OF_CLIENTS=$(grep -c -E "^[^ ]" "$lock_file")
+touch "$lock_file" "$iplock_file" "$ip_limit_file" "$lastunlock_file" "$limit_file"
+
+mapfile -t locked_rows < <(
+  awk -v f1="$lock_file" -v f2="$iplock_file" '
+    BEGIN {
+      while ((getline line < f1) > 0) {
+        split(line, a, /[ \t]+/)
+        if (a[1] != "") print "quota|" a[1] "|" a[2] "|" a[3]
+      }
+      close(f1)
+      while ((getline line < f2) > 0) {
+        split(line, a, /[ \t]+/)
+        if (a[1] != "") print "ip|" a[1] "|" a[2] "|" a[3]
+      }
+      close(f2)
+    }
+  '
+)
+
+NUMBER_OF_CLIENTS=${#locked_rows[@]}
 if [[ ${NUMBER_OF_CLIENTS} == '0' ]]; then
   echo ""
   echo "No locked VLESS accounts found!"
@@ -307,22 +351,51 @@ echo ""
 echo " Select the locked client you want to unlock"
 echo " Press CTRL+C to return"
 echo " ==============================="
-echo "     No  Expired   User"
-nl -s ') ' "$lock_file" | awk '{print $1" "$4" "$2}'
-until [[ ${CLIENT_NUMBER} -ge 1 && ${CLIENT_NUMBER} -le ${NUMBER_OF_CLIENTS} ]]; do
-  if [[ ${CLIENT_NUMBER} == '1' ]]; then
+echo "     No  Expired     User        Reason"
+for i in "${!locked_rows[@]}"; do
+  IFS='|' read -r kind u_name u_uuid u_exp <<< "${locked_rows[$i]}"
+  reason_label=$([[ "$kind" == "ip" ]] && echo "Multi-IP" || echo "Quota")
+  printf "%3d) %-11s %-12s %s\n" $((i + 1)) "$u_exp" "$u_name" "$reason_label"
+done
+CLIENT_NUMBER=""
+until [[ ${CLIENT_NUMBER} =~ ^[0-9]+$ && ${CLIENT_NUMBER} -ge 1 && ${CLIENT_NUMBER} -le ${NUMBER_OF_CLIENTS} ]]; do
+  if [[ ${NUMBER_OF_CLIENTS} == '1' ]]; then
     read -rp "Select one client [1]: " CLIENT_NUMBER
   else
     read -rp "Select one client [1-${NUMBER_OF_CLIENTS}]: " CLIENT_NUMBER
   fi
 done
-line=$(sed -n "${CLIENT_NUMBER}"p "$lock_file")
-user=$(echo "$line" | awk '{print $1}')
-uuid=$(echo "$line" | awk '{print $2}')
-exp=$(echo "$line" | awk '{print $3}')
+IFS='|' read -r kind user uuid exp <<< "${locked_rows[$((CLIENT_NUMBER - 1))]}"
+
+if [[ "$kind" == "ip" ]]; then
+  sed -i "/^$user /d" "$iplock_file" "$lastunlock_file"
+  echo "$user $(date +%s)" >> "$lastunlock_file"
+  sed -i '/#vless$/a\#vls '"$user $exp"'\
+},{"id": "'""$uuid""'","email": "'""$user""'"' /etc/xray/config.json
+  sed -i '/#vlessgrpc$/a\#vlsg '"$user $exp"'\
+},{"id": "'""$uuid""'","email": "'""$user""'"' /etc/xray/config.json
+  systemctl restart xray >/dev/null 2>&1
+  clear && printf '\033[3J'
+  echo ""
+  echo "==============================="
+  echo "  XRAYS/Vless Account Unlocked "
+  echo "==============================="
+  echo "Username  : $user"
+  echo "Expired   : $exp"
+  echo "Reason    : Multi-IP"
+  echo "==============================="
+  echo ""
+  read -n 1 -s -r -p "Press any key to back on menu"
+  menu
+fi
+
+quota=""
 until [[ $quota =~ ^[0-9]+$ && $quota -gt 0 ]]; do
 read -p "Limit Bandwidth (GB): " quota
 done
+cur_ip_limit=$(xray_resolve_ip_limit vless "$user" "$limit_dir")
+sed -i "/^$user /d" "$ip_limit_file"
+echo "$user $cur_ip_limit" >> "$ip_limit_file"
 reset_bytes=$(/usr/local/bin/xray api stats --server=127.0.0.1:10085 --name "user>>>${user}>>>traffic>>>uplink" 2>/dev/null | awk -F': ' 'NR==1{print $2}')
 down_bytes=$(/usr/local/bin/xray api stats --server=127.0.0.1:10085 --name "user>>>${user}>>>traffic>>>downlink" 2>/dev/null | awk -F': ' 'NR==1{print $2}')
 if [[ -z "$reset_bytes" ]]; then
@@ -394,10 +467,14 @@ function trialvless(){
     limit_dir="/etc/xray/limit"
     limit_file="${limit_dir}/vless"
     lock_file="${limit_dir}/lock-vless"
+    ip_limit_file="${limit_dir}/ip-vless"
+    iplock_file="${limit_dir}/iplock-vless"
+    lastunlock_file="${limit_dir}/lastunlock-vless"
     mkdir -p "$limit_dir"
-    touch "$limit_file" "$lock_file"
-    sed -i "/^$user /d" "$limit_file" "$lock_file"
+    touch "$limit_file" "$lock_file" "$ip_limit_file" "$iplock_file" "$lastunlock_file"
+    sed -i "/^$user /d" "$limit_file" "$lock_file" "$ip_limit_file" "$iplock_file" "$lastunlock_file"
     echo "$user $uuid $exp_display $quota 0" >> "$limit_file"
+    echo "$user 1" >> "$ip_limit_file"
 
     # Add to config.json
     sed -i '/#vless$/a\#vls '"$user $exp_display"'\
@@ -453,6 +530,7 @@ echo -e "${BIRed} ║   ${BIRed}[${BIWhite} 4${BIRed}]${BIWhite} Check User XRAY
 echo -e "${BIRed} ║   ${BIRed}[${BIWhite} 5${BIRed}]${BIWhite} Unlock Account Vless                         ${BIRed}║${NC}"
 echo -e "${BIRed} ║   ${BIRed}[${BIWhite} 6${BIRed}]${BIWhite} Check Detail Account                         ${BIRed}║${NC}"
 echo -e "${BIRed} ║   ${BIRed}[${BIWhite} 7${BIRed}]${BIWhite} Trial Account Vless                          ${BIRed}║${NC}"
+echo -e "${BIRed} ║   ${BIRed}[${BIWhite} 8${BIRed}]${BIWhite} AutoLock MultiLogin Xray                     ${BIRed}║${NC}"
 echo -e "${BIRed} ╚═════════════════════════════════════════════════════╝${NC}"
 echo -e "     ${BIYellow}Press x or [ Ctrl+C ] • To-${BIWhite}Exit${NC}"
 echo ""
@@ -466,6 +544,7 @@ case $opt in
 5) clear && printf '\033[3J' ; unlockws ;;
 6) clear && printf '\033[3J' ; detailws ;;
 7) clear && printf '\033[3J' ; trialvless ;;
+8) clear && printf '\033[3J' ; xray_autolock_menu ; menu ;;
 0) clear && printf '\033[3J' ; menu ;;
 x) exit ;;
 *) echo -e "" ; echo "Press any key to back on menu" ; sleep 1 ; menu ;;

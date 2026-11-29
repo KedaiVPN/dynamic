@@ -103,10 +103,11 @@ while read -r line; do
                 fi
                 ;;
             vmess)
-                # Extract UUID from config before deleting
-                # Config format: "id": "uuid", ... "email": "user"
-                # We need to find the block for this user and extract ID
+                # Extract UUID from config or limit/lock files before deleting
                 uuid=$(grep -A 1 "#vms $user " "$XRAY_CONFIG" | grep "id" | cut -d '"' -f 4 | head -n 1 | tr -d '\n\r ')
+                if [ -z "$uuid" ] && [ -d "$XRAY_LIMIT_DIR" ]; then
+                    uuid=$(awk -v u="$user" '$1==u {print $2; exit}' "$XRAY_LIMIT_DIR/lock-vmess" "$XRAY_LIMIT_DIR/iplock-vmess" "$XRAY_LIMIT_DIR/vmess" 2>/dev/null | tr -d '\n\r ')
+                fi
                 if [ -z "$uuid" ]; then uuid="unknown"; fi
 
                 sed -i "/^ *#vms $user /,/^ *},{/d" "$XRAY_CONFIG"
@@ -114,29 +115,35 @@ while read -r line; do
                 sed -i "/^ *### $user /,/^ *},{/d" "$XRAY_CONFIG"
                 rm -f "$XRAY_DIR/$user-tls.json" "$XRAY_DIR/$user-none.json"
                 if [ -d "$XRAY_LIMIT_DIR" ]; then
-                    sed -i "/^$user /d" "$XRAY_LIMIT_DIR/vmess" "$XRAY_LIMIT_DIR/lock-vmess" 2>/dev/null || true
+                    sed -i "/^$user /d" "$XRAY_LIMIT_DIR/vmess" "$XRAY_LIMIT_DIR/lock-vmess" "$XRAY_LIMIT_DIR/ip-vmess" "$XRAY_LIMIT_DIR/iplock-vmess" "$XRAY_LIMIT_DIR/lastunlock-vmess" "$XRAY_LIMIT_DIR/usage-vmess" 2>/dev/null || true
                 fi
                 pass="$uuid"
                 ;;
             vless)
                 uuid=$(grep -A 1 "#vls $user " "$XRAY_CONFIG" | grep "id" | cut -d '"' -f 4 | head -n 1 | tr -d '\n\r ')
+                if [ -z "$uuid" ] && [ -d "$XRAY_LIMIT_DIR" ]; then
+                    uuid=$(awk -v u="$user" '$1==u {print $2; exit}' "$XRAY_LIMIT_DIR/lock-vless" "$XRAY_LIMIT_DIR/iplock-vless" "$XRAY_LIMIT_DIR/vless" 2>/dev/null | tr -d '\n\r ')
+                fi
                 if [ -z "$uuid" ]; then uuid="unknown"; fi
 
                 sed -i "/^ *#vls $user /,/^ *},{/d" "$XRAY_CONFIG"
                 sed -i "/^ *#vlsg $user /,/^ *},{/d" "$XRAY_CONFIG"
                 if [ -d "$XRAY_LIMIT_DIR" ]; then
-                    sed -i "/^$user /d" "$XRAY_LIMIT_DIR/vless" "$XRAY_LIMIT_DIR/lock-vless" 2>/dev/null || true
+                    sed -i "/^$user /d" "$XRAY_LIMIT_DIR/vless" "$XRAY_LIMIT_DIR/lock-vless" "$XRAY_LIMIT_DIR/ip-vless" "$XRAY_LIMIT_DIR/iplock-vless" "$XRAY_LIMIT_DIR/lastunlock-vless" "$XRAY_LIMIT_DIR/usage-vless" 2>/dev/null || true
                 fi
                 pass="$uuid"
                 ;;
             trojan)
                 uuid=$(grep -A 1 "#tr $user " "$XRAY_CONFIG" | grep "password" | cut -d '"' -f 4 | head -n 1 | tr -d '\n\r ')
+                if [ -z "$uuid" ] && [ -d "$XRAY_LIMIT_DIR" ]; then
+                    uuid=$(awk -v u="$user" '$1==u {print $2; exit}' "$XRAY_LIMIT_DIR/lock-trojan" "$XRAY_LIMIT_DIR/iplock-trojan" "$XRAY_LIMIT_DIR/trojan" 2>/dev/null | tr -d '\n\r ')
+                fi
                 if [ -z "$uuid" ]; then uuid="unknown"; fi
 
                 sed -i "/^ *#tr $user /,/^ *},{/d" "$XRAY_CONFIG"
                 sed -i "/^ *#trg $user /,/^ *},{/d" "$XRAY_CONFIG"
                 if [ -d "$XRAY_LIMIT_DIR" ]; then
-                    sed -i "/^$user /d" "$XRAY_LIMIT_DIR/trojan" "$XRAY_LIMIT_DIR/lock-trojan" 2>/dev/null || true
+                    sed -i "/^$user /d" "$XRAY_LIMIT_DIR/trojan" "$XRAY_LIMIT_DIR/lock-trojan" "$XRAY_LIMIT_DIR/ip-trojan" "$XRAY_LIMIT_DIR/iplock-trojan" "$XRAY_LIMIT_DIR/lastunlock-trojan" "$XRAY_LIMIT_DIR/usage-trojan" 2>/dev/null || true
                 fi
                 pass="$uuid"
                 ;;

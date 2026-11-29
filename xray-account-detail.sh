@@ -42,12 +42,61 @@ xray_format_exp() {
     printf 'N/A\n'
 }
 
+xray_resolve_ip_limit() {
+    local protocol="$1" user="$2"
+    local limit_dir="${3:-/etc/xray/limit}"
+    local quota_hint="${4:-}"
+    local col5_hint="${5:-}"
+    local ip_file="${limit_dir}/ip-${protocol}"
+    local limit_file="${limit_dir}/${protocol}"
+    local lock_file="${limit_dir}/lock-${protocol}"
+    local explicit_limit="" record=""
+
+    if [[ -r "$ip_file" ]]; then
+        explicit_limit=$(awk -v u="$user" '$1 == u { val = $2 } END { if (val != "") print val }' "$ip_file" 2>/dev/null | tr -d '\r')
+        if [[ "$explicit_limit" =~ ^[0-9]+$ ]]; then
+            printf '%s\n' "$explicit_limit"
+            return 0
+        fi
+    fi
+
+    if [[ -z "$quota_hint" && -z "$col5_hint" ]]; then
+        record=$(awk -v u="$user" '$1 == u { print $0; exit }' "$limit_file" 2>/dev/null || true)
+        if [[ -z "$record" ]]; then
+            record=$(awk -v u="$user" '$1 == u { print $0; exit }' "$lock_file" 2>/dev/null || true)
+        fi
+        if [[ -n "$record" ]]; then
+            read -r _ _ _ quota_hint col5_hint _ <<< "$record"
+        fi
+    fi
+
+    if [[ "$col5_hint" =~ ^[0-9]+$ ]] && (( col5_hint >= 1 && col5_hint <= 100 )); then
+        printf '%s\n' "$col5_hint"
+        return 0
+    fi
+
+    if [[ "$quota_hint" =~ ^[0-9]+$ ]]; then
+        if (( quota_hint == 0 )); then
+            printf '0\n'
+        elif (( quota_hint <= 200 )); then
+            printf '1\n'
+        elif (( quota_hint <= 400 )); then
+            printf '2\n'
+        else
+            printf '4\n'
+        fi
+        return 0
+    fi
+
+    printf '0\n'
+}
+
 xray_account_detail_lookup() {
     local protocol="$1" user="$2"
     local config_file="${3:-/etc/xray/config.json}"
     local limit_dir="${4:-/etc/xray/limit}"
     local exp_db="${5:-/etc/expired-users.db}"
-    local marker limit_file lock_file record marker_line json_line
+    local marker limit_file lock_file iplock_file record marker_line json_line col5_val
 
     [[ "$protocol" =~ ^(vmess|vless|trojan)$ ]] || return 2
     [[ "$user" =~ ^[A-Za-z0-9_-]+$ ]] || return 2
@@ -60,6 +109,7 @@ xray_account_detail_lookup() {
 
     limit_file="${limit_dir}/${protocol}"
     lock_file="${limit_dir}/lock-${protocol}"
+    iplock_file="${limit_dir}/iplock-${protocol}"
 
     DETAIL_UUID=""
     DETAIL_EXP=""
@@ -67,14 +117,30 @@ xray_account_detail_lookup() {
     DETAIL_QUOTA="N/A"
     DETAIL_IP_LIMIT="N/A"
     DETAIL_STATE="active"
+    col5_val=""
 
-    # A locked Xray account is intentionally absent from config.json. Read its
-    # durable limit record first and return it as locked without treating it as
-    # a missing account.
+    # A locked Xray account (bandwidth or IP multi-login) is intentionally absent
+    # from config.json. Read its lock record first and return it as locked.
     record=$(awk -v u="$user" '$1 == u { print $0; exit }' "$lock_file" 2>/dev/null || true)
     if [[ -n "$record" ]]; then
-        read -r _ DETAIL_UUID DETAIL_EXP DETAIL_QUOTA DETAIL_IP_LIMIT _ <<< "$record"
+        read -r _ DETAIL_UUID DETAIL_EXP DETAIL_QUOTA col5_val _ <<< "$record"
         DETAIL_STATE="locked"
+        DETAIL_IP_LIMIT=$(xray_resolve_ip_limit "$protocol" "$user" "$limit_dir" "$DETAIL_QUOTA" "$col5_val")
+        DETAIL_EXP_DISPLAY=$(xray_format_exp "$protocol" "$user" "$DETAIL_EXP" "$exp_db")
+        return 0
+    fi
+
+    record=$(awk -v u="$user" '$1 == u { print $0; exit }' "$iplock_file" 2>/dev/null || true)
+    if [[ -n "$record" ]]; then
+        read -r _ DETAIL_UUID DETAIL_EXP _ <<< "$record"
+        DETAIL_STATE="locked"
+        record=$(awk -v u="$user" '$1 == u { print $0; exit }' "$limit_file" 2>/dev/null || true)
+        if [[ -n "$record" ]]; then
+            read -r _ _ _ DETAIL_QUOTA col5_val _ <<< "$record"
+        fi
+        if [[ "$DETAIL_QUOTA" != "N/A" || -r "${limit_dir}/ip-${protocol}" ]]; then
+            DETAIL_IP_LIMIT=$(xray_resolve_ip_limit "$protocol" "$user" "$limit_dir" "$DETAIL_QUOTA" "$col5_val")
+        fi
         DETAIL_EXP_DISPLAY=$(xray_format_exp "$protocol" "$user" "$DETAIL_EXP" "$exp_db")
         return 0
     fi
@@ -92,7 +158,10 @@ xray_account_detail_lookup() {
 
     record=$(awk -v u="$user" '$1 == u { print $0; exit }' "$limit_file" 2>/dev/null || true)
     if [[ -n "$record" ]]; then
-        read -r _ _ DETAIL_EXP DETAIL_QUOTA DETAIL_IP_LIMIT _ <<< "$record"
+        read -r _ _ DETAIL_EXP DETAIL_QUOTA col5_val _ <<< "$record"
+        DETAIL_IP_LIMIT=$(xray_resolve_ip_limit "$protocol" "$user" "$limit_dir" "$DETAIL_QUOTA" "$col5_val")
+    elif [[ -r "${limit_dir}/ip-${protocol}" ]]; then
+        DETAIL_IP_LIMIT=$(xray_resolve_ip_limit "$protocol" "$user" "$limit_dir" "" "")
     fi
 
     DETAIL_EXP_DISPLAY=$(xray_format_exp "$protocol" "$user" "$DETAIL_EXP" "$exp_db")
@@ -104,7 +173,7 @@ xray_list_accounts_table() {
     local config_file="${2:-/etc/xray/config.json}"
     local limit_dir="${3:-/etc/xray/limit}"
     local exp_db="${4:-/etc/expired-users.db}"
-    local marker marker_grpc lock_file
+    local marker marker_grpc lock_file iplock_file
 
     [[ "$protocol" =~ ^(vmess|vless|trojan)$ ]] || return 2
 
@@ -114,6 +183,7 @@ xray_list_accounts_table() {
         trojan) marker="#tr"; marker_grpc="#trg" ;;
     esac
     lock_file="${limit_dir}/lock-${protocol}"
+    iplock_file="${limit_dir}/iplock-${protocol}"
 
     echo "USERNAME          EXP DATE          STATUS"
     echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
@@ -126,7 +196,7 @@ xray_list_accounts_table() {
         printf "%-17s %-17s %s\n" "$user" "$exp_display" "$status"
         count=$((count + 1))
     done < <(
-        awk -v m1="$marker" -v m2="$marker_grpc" -v lock_file="$lock_file" '
+        awk -v m1="$marker" -v m2="$marker_grpc" -v lock_file="$lock_file" -v iplock_file="$iplock_file" '
             BEGIN {
                 if (lock_file != "") {
                     while ((getline line < lock_file) > 0) {
@@ -138,6 +208,17 @@ xray_list_accounts_table() {
                         }
                     }
                     close(lock_file)
+                }
+                if (iplock_file != "") {
+                    while ((getline line < iplock_file) > 0) {
+                        split(line, f, /[ \t]+/)
+                        if (f[1] != "" && !(f[1] in seen_locked)) {
+                            seen_locked[f[1]] = 1
+                            locked[f[1]] = f[3]
+                            order[++n] = f[1]
+                        }
+                    }
+                    close(iplock_file)
                 }
             }
             ($1 == m1 || $1 == m2) && $2 != "" {
@@ -268,4 +349,80 @@ PY
     fi
 
     echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
+}
+
+xray_autolock_menu() {
+    clear && printf '\033[3J'
+    local green="\033[32m" red="\033[31m" nc="\033[0m"
+    local dur_file="/etc/xray/autolock-duration.conf"
+    local disabled_file="/etc/xray/autolock-disabled"
+    local cron_file="/etc/cron.d/xray-iplock"
+    local cur_dur="5"
+    local sts="${red}[OFF]${nc}"
+
+    if [[ -r "$dur_file" ]]; then
+        local raw_dur
+        raw_dur=$(tr -dc '0-9' < "$dur_file" 2>/dev/null || true)
+        if [[ "$raw_dur" =~ ^[0-9]+$ ]] && (( raw_dur > 0 )); then
+            cur_dur="$raw_dur"
+        fi
+    fi
+
+    if [[ ! -f "$disabled_file" ]] && grep -q '/usr/bin/xray-iplock' "$cron_file" 2>/dev/null; then
+        sts="${green}[ON - ${cur_dur} Minutes]${nc}"
+    fi
+
+    echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
+    echo -e "\E[44;1;39m         AUTOLOCK XRAY IP          \E[0m"
+    echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
+    echo -e "Status AutoLock : $sts"
+    echo -e ""
+    echo -e "[1]  AutoLock 5 Minutes (Default)"
+    echo -e "[2]  AutoLock 10 Minutes"
+    echo -e "[3]  AutoLock 15 Minutes"
+    echo -e "[4]  Turn Off AutoLock MultiLogin"
+    echo -e "[x]  Back to Menu"
+    echo ""
+    echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
+    echo ""
+    read -rp "Select From Options [1-4 or x] : " opt_al
+    echo ""
+    case "$opt_al" in
+        1|2|3)
+            local mins=5
+            [[ "$opt_al" == "2" ]] && mins=10
+            [[ "$opt_al" == "3" ]] && mins=15
+            mkdir -p /etc/xray
+            rm -f "$disabled_file"
+            echo "$mins" > "$dur_file"
+            cat > "$cron_file" <<'EOF'
+# Xray AutoLock
+* * * * * root /usr/bin/xray-iplock
+EOF
+            chmod 644 "$cron_file"
+            service cron reload >/dev/null 2>&1 || true
+            service cron restart >/dev/null 2>&1 || true
+            echo "======================================"
+            echo "  Xray AutoLock : ${mins} Minutes (Check: 1m)"
+            echo "======================================"
+            ;;
+        4)
+            mkdir -p /etc/xray
+            rm -f "$cron_file"
+            touch "$disabled_file"
+            service cron reload >/dev/null 2>&1 || true
+            service cron restart >/dev/null 2>&1 || true
+            echo "======================================"
+            echo "  Xray AutoLock MultiLogin Turned Off"
+            echo "======================================"
+            ;;
+        x|X)
+            return 0
+            ;;
+        *)
+            echo "Invalid option."
+            ;;
+    esac
+    echo ""
+    read -n 1 -s -r -p "Press any key to back on menu"
 }

@@ -34,6 +34,23 @@ PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
 END
 chmod 644 /etc/cron.d/clear-xray-limit
 
+# Ensure Xray AutoLock Multi-Login IP is initialized and active by default (5 minutes)
+mkdir -p /etc/xray/limit
+touch /etc/xray/limit/ip-vmess /etc/xray/limit/ip-vless /etc/xray/limit/ip-trojan
+touch /etc/xray/limit/iplock-vmess /etc/xray/limit/iplock-vless /etc/xray/limit/iplock-trojan
+touch /etc/xray/limit/lastunlock-vmess /etc/xray/limit/lastunlock-vless /etc/xray/limit/lastunlock-trojan
+if [ ! -f /etc/xray/autolock-duration.conf ] || ! grep -qE '^[0-9]+$' /etc/xray/autolock-duration.conf; then
+    echo "5" > /etc/xray/autolock-duration.conf
+fi
+if [ ! -f /etc/xray/autolock-disabled ] && [ ! -f /etc/cron.d/xray-iplock ]; then
+    cat > /etc/cron.d/xray-iplock <<-END
+SHELL=/bin/sh
+PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
+* * * * * root /usr/bin/xray-iplock
+END
+    chmod 644 /etc/cron.d/xray-iplock
+fi
+
 # 2. Download Script Baru
 REPO="https://raw.githubusercontent.com/KedaiVPN/dynamic/main"
 
@@ -147,6 +164,7 @@ update_local_script "menu-trojan.sh" "/usr/bin/menu-trojan" || true
 update_local_script "menu-ssh.sh" "/usr/bin/menu-ssh" || true
 update_local_script "tendang.sh" "/usr/bin/tendang" || true
 update_local_script "xray-limit.sh" "/usr/bin/xray-limit" || true
+update_local_script "xray-iplock.sh" "/usr/bin/xray-iplock" || true
 update_local_script "menu4.sh" "/usr/bin/menu" || true
 update_local_script "custom-path.sh" "/usr/bin/custom-path" || true
 

@@ -21,6 +21,7 @@ limit_log="/root/log-xray-limit.txt"
 mkdir -p "$limit_dir"
 touch "$limit_dir/vmess" "$limit_dir/vless" "$limit_dir/trojan"
 touch "$limit_dir/lock-vmess" "$limit_dir/lock-vless" "$limit_dir/lock-trojan"
+touch "$limit_dir/iplock-vmess" "$limit_dir/iplock-vless" "$limit_dir/iplock-trojan"
 touch "$limit_dir/usage-vmess" "$limit_dir/usage-vless" "$limit_dir/usage-trojan"
 touch "$limit_log"
 
@@ -109,6 +110,7 @@ process_limits() {
   local proto="$1"
   local limit_file="${limit_dir}/${proto}"
   local lock_file="${limit_dir}/lock-${proto}"
+  local iplock_file="${limit_dir}/iplock-${proto}"
   local usage_file="${limit_dir}/usage-${proto}"
 
   while read -r user uuid exp limit_gb reset_bytes; do
@@ -124,9 +126,12 @@ process_limits() {
     if ! [[ "$reset_bytes" =~ ^[0-9]+$ ]]; then
       reset_bytes=0
     fi
-    # Locked users are already removed from config and recorded in lock-<proto>.
+    # Locked users are already removed from config and recorded in lock-<proto> or iplock-<proto>.
     # Skip them so the 5-minute cron does not append duplicate lock events.
     if awk -v u="$user" '$1==u { found=1; exit } END { exit !found }' "$lock_file"; then
+      continue
+    fi
+    if [[ -f "$iplock_file" ]] && awk -v u="$user" '$1==u { found=1; exit } END { exit !found }' "$iplock_file"; then
       continue
     fi
     usage="$(get_usage_bytes "$user")"

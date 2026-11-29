@@ -98,11 +98,30 @@ case $protocol in
 esac
 
 # Update Limit File (Format: user uuid exp quota usage)
-# We need to preserve uuid but update quota and reset usage to 0
-limit_file="/etc/xray/limit/$protocol"
-lock_file="/etc/xray/limit/lock-$protocol"
+# We need to preserve uuid and IP limit, update quota, and reset usage to 0
+limit_dir="/etc/xray/limit"
+limit_file="${limit_dir}/${protocol}"
+lock_file="${limit_dir}/lock-${protocol}"
+iplock_file="${limit_dir}/iplock-${protocol}"
+ip_limit_file="${limit_dir}/ip-${protocol}"
+lastunlock_file="${limit_dir}/lastunlock-${protocol}"
+mkdir -p "$limit_dir"
+touch "$limit_file" "$lock_file" "$iplock_file" "$ip_limit_file" "$lastunlock_file"
 
-# Unlock user if locked
+if [[ -f /usr/lib/xray-account-detail.sh ]]; then
+    . /usr/lib/xray-account-detail.sh
+    cur_ip_limit=$(xray_resolve_ip_limit "$protocol" "$user" "$limit_dir")
+else
+    cur_ip_limit=$(awk -v u="$user" '$1==u {print $2; exit}' "$ip_limit_file" 2>/dev/null)
+    if [[ -z "$cur_ip_limit" ]]; then
+        cur_ip_limit=$(awk -v u="$user" '$1==u && $5+0>=1 && $5+0<=100 {print $5; exit}' "$limit_file" "$lock_file" 2>/dev/null)
+    fi
+    if [[ -z "$cur_ip_limit" ]]; then cur_ip_limit="0"; fi
+fi
+sed -i "/^$user /d" "$ip_limit_file"
+echo "$user $cur_ip_limit" >> "$ip_limit_file"
+
+# Unlock user if locked (quota or multi-IP)
 if [[ -f "$lock_file" ]] && grep -q "^$user " "$lock_file"; then
     uuid=$(grep "^$user " "$lock_file" | awk '{print $2}')
 
@@ -137,6 +156,36 @@ if [[ -f "$lock_file" ]] && grep -q "^$user " "$lock_file"; then
     esac
 
     sed -i "/^$user /d" "$lock_file"
+elif [[ -f "$iplock_file" ]] && grep -q "^$user " "$iplock_file"; then
+    uuid=$(grep "^$user " "$iplock_file" | awk '{print $2}')
+    sed -i "/^$user /d" "$iplock_file" "$lastunlock_file"
+    echo "$user $(date +%s)" >> "$lastunlock_file"
+    case $protocol in
+        vmess)
+            sed -i '/#vmess$/a\#vms '"$user $new_exp_date"'\
+},{"id": "'""$uuid""'","alterId": '"0"',"email": "'""$user""'"' /etc/xray/config.json
+            sed -i '/#vmessworry$/a\### '"$user $new_exp_date"'\
+},{"id": "'""$uuid""'","alterId": '"0"',"email": "'""$user""'"' /etc/xray/config.json
+            sed -i '/#vmesskuota$/a\### '"$user $new_exp_date"'\
+},{"id": "'""$uuid""'","alterId": '"0"',"email": "'""$user""'"' /etc/xray/config.json
+            sed -i '/#vmessgrpc$/a\#vmsg '"$user $new_exp_date"'\
+},{"id": "'""$uuid""'","alterId": '"0"',"email": "'""$user""'"' /etc/xray/config.json
+            ;;
+        vless)
+            sed -i '/#vless$/a\#vls '"$user $new_exp_date"'\
+},{"id": "'""$uuid""'","email": "'""$user""'"' /etc/xray/config.json
+            sed -i '/#vlessgrpc$/a\#vlsg '"$user $new_exp_date"'\
+},{"id": "'""$uuid""'","email": "'""$user""'"' /etc/xray/config.json
+            ;;
+        trojan)
+            sed -i '/#trojanws$/a\#tr '"$user $new_exp_date"'\
+},{"password": "'""$uuid""'","email": "'""$user""'"' /etc/xray/config.json
+            sed -i '/#trojangrpc$/a\#trg '"$user $new_exp_date"'\
+},{"password": "'""$uuid""'","email": "'""$user""'"' /etc/xray/config.json
+            ;;
+    esac
+    sed -i "/^$user /d" "$limit_file"
+    echo "$user $uuid $new_exp_date $new_quota 0" >> "$limit_file"
 else
     # Not locked, just update limit file
     if [[ -f "$limit_file" ]]; then

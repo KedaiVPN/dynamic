@@ -34,8 +34,8 @@ if [ -f /etc/xray/config.json ]; then
 
     sed -i "/^$user vmess /d" /etc/expired-users.db
     sed -i "/^$user vless /d" /etc/expired-users.db
-    sed -i "/^$user /d" "/etc/xray/limit/vmess" 2>/dev/null
-    sed -i "/^$user /d" "/etc/xray/limit/vless" 2>/dev/null
+    sed -i "/^$user /d" "/etc/xray/limit/vmess" "/etc/xray/limit/lock-vmess" "/etc/xray/limit/ip-vmess" "/etc/xray/limit/iplock-vmess" "/etc/xray/limit/lastunlock-vmess" "/etc/xray/limit/usage-vmess" 2>/dev/null || true
+    sed -i "/^$user /d" "/etc/xray/limit/vless" "/etc/xray/limit/lock-vless" "/etc/xray/limit/ip-vless" "/etc/xray/limit/iplock-vless" "/etc/xray/limit/lastunlock-vless" "/etc/xray/limit/usage-vless" 2>/dev/null || true
 
     systemctl restart xray >/dev/null 2>&1 || true
 fi

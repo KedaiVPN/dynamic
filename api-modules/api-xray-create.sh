@@ -87,12 +87,15 @@ if [[ -z "$domain" ]]; then domain=$(curl -s https://ipinfo.io/ip/); fi
 mkdir -p /etc/xray/limit
 limit_file="/etc/xray/limit/$protocol"
 lock_file="/etc/xray/limit/lock-$protocol"
-touch "$limit_file" "$lock_file"
-sed -i "/^$user /d" "$limit_file"
+ip_limit_file="/etc/xray/limit/ip-$protocol"
+iplock_file="/etc/xray/limit/iplock-$protocol"
+lastunlock_file="/etc/xray/limit/lastunlock-$protocol"
+touch "$limit_file" "$lock_file" "$ip_limit_file" "$iplock_file" "$lastunlock_file"
+sed -i "/^$user /d" "$limit_file" "$lock_file" "$ip_limit_file" "$iplock_file" "$lastunlock_file"
 
-# FIX: Use $iplimit instead of hardcoded 0
-if [[ -z "$iplimit" ]]; then iplimit="0"; fi
-echo "$user $uuid $exp_date $quota $iplimit" >> "$limit_file"
+if [[ -z "$iplimit" || ! "$iplimit" =~ ^[0-9]+$ ]]; then iplimit="0"; fi
+echo "$user $uuid $exp_date $quota 0" >> "$limit_file"
+echo "$user $iplimit" >> "$ip_limit_file"
 
 # Expiry DB
 echo "$user $protocol $exp_timestamp" >> /etc/expired-users.db

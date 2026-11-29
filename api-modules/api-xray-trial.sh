@@ -47,8 +47,14 @@ if [[ -z "$domain" ]]; then domain=$(curl -s https://ipinfo.io/ip/); fi
 # Quota/Limit
 mkdir -p /etc/xray/limit
 limit_file="/etc/xray/limit/$protocol"
+ip_limit_file="/etc/xray/limit/ip-$protocol"
+iplock_file="/etc/xray/limit/iplock-$protocol"
+lastunlock_file="/etc/xray/limit/lastunlock-$protocol"
+touch "$limit_file" "$ip_limit_file" "$iplock_file" "$lastunlock_file"
+sed -i "/^$user /d" "$limit_file" "$ip_limit_file" "$iplock_file" "$lastunlock_file"
 # Trial limit: 1 IP, 1 GB (or as configured)
-echo "$user $uuid $exp_date 1 1" >> "$limit_file"
+echo "$user $uuid $exp_date 1 0" >> "$limit_file"
+echo "$user 1" >> "$ip_limit_file"
 
 # DB
 echo "$user $protocol $exp_timestamp" >> /etc/expired-users.db

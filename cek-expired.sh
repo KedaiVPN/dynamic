@@ -107,11 +107,14 @@ if [[ "$type" == "ssh" ]]; then
 
 elif [[ "$type" == "vmess" || "$type" == "vless" || "$type" == "trojan" || "$type" == "ssws" ]]; then
     read -p "Masukkan Limit Bandwidth (GB): " quota
+    read -p "Masukkan Limit IP (0 = Unlimited): " iplimit
+    if [[ -z "$iplimit" || ! "$iplimit" =~ ^[0-9]+$ ]]; then iplimit="0"; fi
 
     # Re-calculate Expiry
     exp=`date -d "$masaaktif days" +"%Y-%m-%d"`
     uuid=$cred
     domain=$(cat /etc/xray/domain)
+    mkdir -p /etc/xray/limit
 
     # Re-inject to config.json based on type
     if [[ "$type" == "vmess" ]]; then
@@ -120,21 +123,27 @@ elif [[ "$type" == "vmess" || "$type" == "vless" || "$type" == "trojan" || "$typ
         sed -i '/#vmessgrpc$/a\#vmsg '"$user $exp"'\
 },{"id": "'""$uuid""'","alterId": '"0"',"email": "'""$user""'"' /etc/xray/config.json
         # Tambahan logic limit file
+        sed -i "/^$user /d" /etc/xray/limit/vmess /etc/xray/limit/ip-vmess /etc/xray/limit/lock-vmess /etc/xray/limit/iplock-vmess /etc/xray/limit/lastunlock-vmess 2>/dev/null || true
         echo "$user $uuid $exp $quota 0" >> "/etc/xray/limit/vmess"
+        echo "$user $iplimit" >> "/etc/xray/limit/ip-vmess"
 
     elif [[ "$type" == "vless" ]]; then
         sed -i '/#vless$/a\#vls '"$user $exp"'\
 },{"id": "'""$uuid""'","email": "'""$user""'"' /etc/xray/config.json
         sed -i '/#vlessgrpc$/a\#vlsg '"$user $exp"'\
 },{"id": "'""$uuid""'","email": "'""$user""'"' /etc/xray/config.json
+        sed -i "/^$user /d" /etc/xray/limit/vless /etc/xray/limit/ip-vless /etc/xray/limit/lock-vless /etc/xray/limit/iplock-vless /etc/xray/limit/lastunlock-vless 2>/dev/null || true
         echo "$user $uuid $exp $quota 0" >> "/etc/xray/limit/vless"
+        echo "$user $iplimit" >> "/etc/xray/limit/ip-vless"
 
     elif [[ "$type" == "trojan" ]]; then
         sed -i '/#trojanws$/a\#tr '"$user $exp"'\
 },{"password": "'""$uuid""'","email": "'""$user""'"' /etc/xray/config.json
         sed -i '/#trojangrpc$/a\#trg '"$user $exp"'\
 },{"password": "'""$uuid""'","email": "'""$user""'"' /etc/xray/config.json
+        sed -i "/^$user /d" /etc/xray/limit/trojan /etc/xray/limit/ip-trojan /etc/xray/limit/lock-trojan /etc/xray/limit/iplock-trojan /etc/xray/limit/lastunlock-trojan 2>/dev/null || true
         echo "$user $uuid $exp $quota 0" >> "/etc/xray/limit/trojan"
+        echo "$user $iplimit" >> "/etc/xray/limit/ip-trojan"
 
     elif [[ "$type" == "ssws" ]]; then
         cipher="aes-128-gcm"

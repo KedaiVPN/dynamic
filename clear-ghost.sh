@@ -68,15 +68,15 @@ clean_xray_ghosts() {
                     sed -i "/^ *#vmsg $user /,/^ *},{/d" /etc/xray/config.json
                     sed -i "/^ *### $user /,/^ *},{/d" /etc/xray/config.json
                     rm -f /etc/xray/$user-tls.json /etc/xray/$user-none.json
-                    sed -i "/^$user /d" /etc/xray/limit/vmess /etc/xray/limit/lock-vmess 2>/dev/null
+                    sed -i "/^$user /d" /etc/xray/limit/vmess /etc/xray/limit/lock-vmess /etc/xray/limit/ip-vmess /etc/xray/limit/iplock-vmess /etc/xray/limit/lastunlock-vmess /etc/xray/limit/usage-vmess 2>/dev/null
                 elif [[ "$protocol" == "vless" ]]; then
                     sed -i "/^ *#vls $user /,/^ *},{/d" /etc/xray/config.json
                     sed -i "/^ *#vlsg $user /,/^ *},{/d" /etc/xray/config.json
-                    sed -i "/^$user /d" /etc/xray/limit/vless /etc/xray/limit/lock-vless 2>/dev/null
+                    sed -i "/^$user /d" /etc/xray/limit/vless /etc/xray/limit/lock-vless /etc/xray/limit/ip-vless /etc/xray/limit/iplock-vless /etc/xray/limit/lastunlock-vless /etc/xray/limit/usage-vless 2>/dev/null
                 elif [[ "$protocol" == "trojan" ]]; then
                     sed -i "/^ *#tr $user /,/^ *},{/d" /etc/xray/config.json
                     sed -i "/^ *#trg $user /,/^ *},{/d" /etc/xray/config.json
-                    sed -i "/^$user /d" /etc/xray/limit/trojan /etc/xray/limit/lock-trojan 2>/dev/null
+                    sed -i "/^$user /d" /etc/xray/limit/trojan /etc/xray/limit/lock-trojan /etc/xray/limit/ip-trojan /etc/xray/limit/iplock-trojan /etc/xray/limit/lastunlock-trojan /etc/xray/limit/usage-trojan 2>/dev/null
                 elif [[ "$protocol" == "ssws" ]]; then
                     sed -i "/^ *#ssw $user /,/^ *},{/d" /etc/xray/config.json
                     sed -i "/^ *#sswg $user /,/^ *},{/d" /etc/xray/config.json
@@ -148,10 +148,16 @@ if [ -s "$EXP_DB" ]; then
         account_exists=0
         if [[ "$protocol" == "vmess" ]]; then
             grep -q "^ *#vms $user " /etc/xray/config.json && account_exists=1
+            grep -q "^$user " /etc/xray/limit/lock-vmess 2>/dev/null && account_exists=1
+            grep -q "^$user " /etc/xray/limit/iplock-vmess 2>/dev/null && account_exists=1
         elif [[ "$protocol" == "vless" ]]; then
             grep -q "^ *#vls $user " /etc/xray/config.json && account_exists=1
+            grep -q "^$user " /etc/xray/limit/lock-vless 2>/dev/null && account_exists=1
+            grep -q "^$user " /etc/xray/limit/iplock-vless 2>/dev/null && account_exists=1
         elif [[ "$protocol" == "trojan" ]]; then
             grep -q "^ *#tr $user " /etc/xray/config.json && account_exists=1
+            grep -q "^$user " /etc/xray/limit/lock-trojan 2>/dev/null && account_exists=1
+            grep -q "^$user " /etc/xray/limit/iplock-trojan 2>/dev/null && account_exists=1
         elif [[ "$protocol" == "ssws" ]]; then
             grep -q "^ *#ssw $user " /etc/xray/config.json && account_exists=1
         elif [[ "$protocol" == "ssh" ]]; then

@@ -534,6 +534,7 @@ download_or_copy "cek-expired.sh" "/usr/bin/cek-expired"
 download_or_copy "ram.sh" "/usr/bin/cek-ram"
 download_or_copy "limit-speed.sh" "/usr/bin/limit-speed"
 download_or_copy "xray-limit.sh" "/usr/bin/xray-limit"
+download_or_copy "xray-iplock.sh" "/usr/bin/xray-iplock"
 download_or_copy "menu-vless.sh" "/usr/bin/menu-vless"
 download_or_copy "menu-vmess.sh" "/usr/bin/menu-vmess"
 download_or_copy "menu-socks.sh" "/usr/bin/menu-socks"
@@ -597,6 +598,7 @@ chmod +x /usr/bin/cek-expired
 chmod +x /usr/bin/cek-ram
 chmod +x /usr/bin/limit-speed
 chmod +x /usr/bin/xray-limit
+chmod +x /usr/bin/xray-iplock
 chmod +x /usr/bin/menu-vless
 chmod +x /usr/bin/menu-vmess
 chmod +x /usr/bin/menu-ss
@@ -644,6 +646,21 @@ if [ ! -f /etc/cron.d/xray-limit ]; then
 cat > /etc/cron.d/xray-limit <<-END
 */5 * * * * root /usr/bin/xray-limit
 END
+fi
+mkdir -p /etc/xray/limit
+touch /etc/xray/limit/ip-vmess /etc/xray/limit/ip-vless /etc/xray/limit/ip-trojan
+touch /etc/xray/limit/iplock-vmess /etc/xray/limit/iplock-vless /etc/xray/limit/iplock-trojan
+touch /etc/xray/limit/lastunlock-vmess /etc/xray/limit/lastunlock-vless /etc/xray/limit/lastunlock-trojan
+if [ ! -f /etc/xray/autolock-duration.conf ]; then
+    echo "5" > /etc/xray/autolock-duration.conf
+fi
+if [ ! -f /etc/xray/autolock-disabled ] && [ ! -f /etc/cron.d/xray-iplock ]; then
+cat > /etc/cron.d/xray-iplock <<-END
+SHELL=/bin/sh
+PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
+* * * * * root /usr/bin/xray-iplock
+END
+chmod 644 /etc/cron.d/xray-iplock
 fi
 cd
 

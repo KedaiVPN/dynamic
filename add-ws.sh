@@ -105,10 +105,16 @@ uuid=$(cat /proc/sys/kernel/random/uuid)
 limit_dir="/etc/xray/limit"
 limit_file="${limit_dir}/vmess"
 lock_file="${limit_dir}/lock-vmess"
+ip_limit_file="${limit_dir}/ip-vmess"
+iplock_file="${limit_dir}/iplock-vmess"
+lastunlock_file="${limit_dir}/lastunlock-vmess"
 mkdir -p "$limit_dir"
-touch "$limit_file" "$lock_file"
+touch "$limit_file" "$lock_file" "$ip_limit_file" "$iplock_file" "$lastunlock_file"
 until [[ $quota =~ ^[0-9]+$ && $quota -gt 0 ]]; do
 read -p "Limit Bandwidth (GB): " quota
+done
+until [[ $iplimit =~ ^[0-9]+$ ]]; do
+read -p "Limit IP (0 = Unlimited): " iplimit
 done
 read -p "Expired (days): " masaaktif
 exp=`date -d "$masaaktif days" +"%Y-%m-%d"`
@@ -127,8 +133,9 @@ sed -i '/#vmesskuota$/a\### '"$user $exp"'\
 },{"id": "'""$uuid""'","alterId": '"0"',"email": "'""$user""'"' /etc/xray/config.json
 sed -i '/#vmessgrpc$/a\#vmsg '"$user $exp"'\
 },{"id": "'""$uuid""'","alterId": '"0"',"email": "'""$user""'"' /etc/xray/config.json
-sed -i "/^$user /d" "$limit_file" "$lock_file"
+sed -i "/^$user /d" "$limit_file" "$lock_file" "$ip_limit_file" "$iplock_file" "$lastunlock_file"
 echo "$user $uuid $exp $quota 0" >> "$limit_file"
+echo "$user $iplimit" >> "$ip_limit_file"
 asu=`cat<<EOF
       {
       "v": "2",
@@ -285,6 +292,7 @@ echo -e "id : ${uuid}" | tee -a /etc/log-create-user.log
 echo -e "alterId : 0" | tee -a /etc/log-create-user.log
 echo -e "Security : auto" | tee -a /etc/log-create-user.log
 echo -e "Limit Bandwidth : ${quota} GB" | tee -a /etc/log-create-user.log
+echo -e "Limit IP : ${iplimit}" | tee -a /etc/log-create-user.log
 echo -e "Network : ws/grpc" | tee -a /etc/log-create-user.log
 echo -e "Path : ${VMESS_WS_PATH}" | tee -a /etc/log-create-user.log
 #echo -e "Path : /worryfree" | tee -a /etc/log-create-user.log

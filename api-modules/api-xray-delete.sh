@@ -15,6 +15,7 @@ case $protocol in
     vmess)
         sed -i "/^ *#vms $user /,/^ *},{/d" /etc/xray/config.json
         sed -i "/^ *#vmsg $user /,/^ *},{/d" /etc/xray/config.json
+        sed -i "/^ *### $user /,/^ *},{/d" /etc/xray/config.json
         ;;
     vless)
         sed -i "/^ *#vls $user /,/^ *},{/d" /etc/xray/config.json
@@ -28,7 +29,7 @@ esac
 
 # Remove from DB and Limit
 sed -i "/^$user $protocol /d" /etc/expired-users.db
-sed -i "/^$user /d" "/etc/xray/limit/$protocol" 2>/dev/null
+sed -i "/^$user /d" "/etc/xray/limit/$protocol" "/etc/xray/limit/lock-$protocol" "/etc/xray/limit/ip-$protocol" "/etc/xray/limit/iplock-$protocol" "/etc/xray/limit/lastunlock-$protocol" "/etc/xray/limit/usage-$protocol" 2>/dev/null || true
 
 systemctl restart xray >/dev/null 2>&1
 
