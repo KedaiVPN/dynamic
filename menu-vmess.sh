@@ -271,44 +271,58 @@ NUMBER_OF_CLIENTS=$(grep -c -E "^#vmsg " "/etc/xray/config.json")
 }
 function delws() {
 clear && printf '\033[3J'
-NUMBER_OF_CLIENTS=$(grep -c -E "^#vmsg " "/etc/xray/config.json")
+mapfile -t del_rows < <(xray_list_deletable_accounts vmess)
+NUMBER_OF_CLIENTS=${#del_rows[@]}
 	if [[ ${NUMBER_OF_CLIENTS} == '0' ]]; then
 		echo ""
 		echo "You have no existing clients!"
-		exit 1
+		echo ""
+		read -n 1 -s -r -p "Press any key to back on menu"
+		menu
 	fi
 
 	clear && printf '\033[3J'
 	echo ""
 	echo " Select the existing client you want to remove"
-	echo " Press CTRL+C to return"
+	echo " Press CTRL+C or x to return"
 	echo " ==============================="
-	echo "     No  Expired   User"
-	grep -E "^#vmsg " "/etc/xray/config.json" | cut -d ' ' -f 2-3 | nl -s ') '
-	until [[ ${CLIENT_NUMBER} -ge 1 && ${CLIENT_NUMBER} -le ${NUMBER_OF_CLIENTS} ]]; do
-		if [[ ${CLIENT_NUMBER} == '1' ]]; then
-			read -rp "Select one client [1]: " CLIENT_NUMBER
+	echo "     No  Expired     User"
+	for i in "${!del_rows[@]}"; do
+		IFS='|' read -r r_user r_exp r_state <<< "${del_rows[$i]}"
+		if [[ "$r_state" == "ACTIVE" ]]; then
+			printf "%4d) %-11s %s\n" $((i + 1)) "$r_exp" "$r_user"
 		else
-			read -rp "Select one client [1-${NUMBER_OF_CLIENTS}]: " CLIENT_NUMBER
+			printf "%4d) %-11s %s [%s]\n" $((i + 1)) "$r_exp" "$r_user" "$r_state"
 		fi
 	done
-user=$(grep -E "^#vmsg " "/etc/xray/config.json" | cut -d ' ' -f 2 | sed -n "${CLIENT_NUMBER}"p)
-exp=$(grep -E "^#vmsg " "/etc/xray/config.json" | cut -d ' ' -f 3 | sed -n "${CLIENT_NUMBER}"p)
-sed -i "/^#vmsg $user $exp/,/^},{/d" /etc/xray/config.json
-sed -i "/^#vms $user $exp/,/^},{/d" /etc/xray/config.json
-sed -i "/^### $user $exp/,/^},{/d" /etc/xray/config.json
-rm -f /etc/xray/vmess-$user-tls.json /etc/xray/vmess-$user-nontls.json
+	CLIENT_NUMBER=""
+	until [[ "$CLIENT_NUMBER" =~ ^[0-9]+$ && "$CLIENT_NUMBER" -ge 1 && "$CLIENT_NUMBER" -le ${NUMBER_OF_CLIENTS} ]]; do
+		if [[ ${NUMBER_OF_CLIENTS} == '1' ]]; then
+			read -rp "Select one client [1] (x=back): " CLIENT_NUMBER
+		else
+			read -rp "Select one client [1-${NUMBER_OF_CLIENTS}] (x=back): " CLIENT_NUMBER
+		fi
+		if [[ "$CLIENT_NUMBER" == "x" || "$CLIENT_NUMBER" == "X" ]]; then
+			menu
+		fi
+	done
+IFS='|' read -r user exp _ <<< "${del_rows[$((CLIENT_NUMBER - 1))]}"
+sed -i "/^ *#vmsg $user /,/^ *},{/d" /etc/xray/config.json
+sed -i "/^ *#vms $user /,/^ *},{/d" /etc/xray/config.json
+sed -i "/^ *### $user /,/^ *},{/d" /etc/xray/config.json
+rm -f /etc/xray/vmess-$user-tls.json /etc/xray/vmess-$user-nontls.json /etc/xray/$user-tls.json /etc/xray/$user-none.json
 limit_dir="/etc/xray/limit"
 limit_file="${limit_dir}/vmess"
 lock_file="${limit_dir}/lock-vmess"
 iplock_file="${limit_dir}/iplock-vmess"
 ip_limit_file="${limit_dir}/ip-vmess"
 lastunlock_file="${limit_dir}/lastunlock-vmess"
+usage_file="${limit_dir}/usage-vmess"
 mkdir -p "$limit_dir"
-touch "$limit_file" "$lock_file" "$iplock_file" "$ip_limit_file" "$lastunlock_file"
-sed -i "/^$user /d" "$limit_file" "$lock_file" "$iplock_file" "$ip_limit_file" "$lastunlock_file"
+touch "$limit_file" "$lock_file" "$iplock_file" "$ip_limit_file" "$lastunlock_file" "$usage_file"
+sed -i "/^$user /d" "$limit_file" "$lock_file" "$iplock_file" "$ip_limit_file" "$lastunlock_file" "$usage_file"
 sed -i "/^$user vmess /d" /etc/expired-users.db 2>/dev/null
-systemctl restart xray.service
+systemctl restart xray.service >/dev/null 2>&1 || true
 clear && printf '\033[3J'
 echo ""
 echo "==============================="

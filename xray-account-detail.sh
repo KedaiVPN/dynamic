@@ -202,7 +202,7 @@ xray_list_accounts_table() {
                     while ((getline line < lock_file) > 0) {
                         split(line, f, /[ \t]+/)
                         if (f[1] != "" && !(f[1] in seen_locked)) {
-                            seen_locked[f[1]] = 1
+                            seen_locked[f[1]] = "LOCKED (Quota)"
                             locked[f[1]] = f[3]
                             order[++n] = f[1]
                         }
@@ -213,7 +213,7 @@ xray_list_accounts_table() {
                     while ((getline line < iplock_file) > 0) {
                         split(line, f, /[ \t]+/)
                         if (f[1] != "" && !(f[1] in seen_locked)) {
-                            seen_locked[f[1]] = 1
+                            seen_locked[f[1]] = "LOCKED (IP)"
                             locked[f[1]] = f[3]
                             order[++n] = f[1]
                         }
@@ -232,7 +232,7 @@ xray_list_accounts_table() {
                 for (i = 1; i <= n; i++) {
                     u = order[i]
                     if (u in seen_locked) {
-                        printf "%s|%s|LOCKED\n", u, locked[u]
+                        printf "%s|%s|%s\n", u, locked[u], seen_locked[u]
                     } else {
                         printf "%s|%s|UNLOCKED\n", u, active[u]
                     }
@@ -244,6 +244,65 @@ xray_list_accounts_table() {
     echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
     echo "Account number: $count user"
     echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
+}
+
+xray_list_deletable_accounts() {
+    local protocol="$1"
+    local config_file="${2:-/etc/xray/config.json}"
+    local limit_dir="${3:-/etc/xray/limit}"
+    local marker marker_grpc lock_file iplock_file
+
+    [[ "$protocol" =~ ^(vmess|vless|trojan)$ ]] || return 2
+
+    case "$protocol" in
+        vmess) marker="#vms"; marker_grpc="#vmsg" ;;
+        vless) marker="#vls"; marker_grpc="#vlsg" ;;
+        trojan) marker="#tr"; marker_grpc="#trg" ;;
+    esac
+    lock_file="${limit_dir}/lock-${protocol}"
+    iplock_file="${limit_dir}/iplock-${protocol}"
+
+    awk -v m1="$marker" -v m2="$marker_grpc" -v lock_file="$lock_file" -v iplock_file="$iplock_file" '
+        ($1 == m1 || $1 == m2) && $2 != "" {
+            u = $2
+            if (!(u in seen)) {
+                seen[u] = 1
+                exp_map[u] = $3
+                state_map[u] = "ACTIVE"
+                order[++n] = u
+            }
+        }
+        END {
+            if (lock_file != "") {
+                while ((getline line < lock_file) > 0) {
+                    split(line, f, /[ \t]+/)
+                    if (f[1] != "" && !(f[1] in seen)) {
+                        seen[f[1]] = 1
+                        exp_map[f[1]] = f[3]
+                        state_map[f[1]] = "LOCKED-QUOTA"
+                        order[++n] = f[1]
+                    }
+                }
+                close(lock_file)
+            }
+            if (iplock_file != "") {
+                while ((getline line < iplock_file) > 0) {
+                    split(line, f, /[ \t]+/)
+                    if (f[1] != "" && !(f[1] in seen)) {
+                        seen[f[1]] = 1
+                        exp_map[f[1]] = f[3]
+                        state_map[f[1]] = "LOCKED-IP"
+                        order[++n] = f[1]
+                    }
+                }
+                close(iplock_file)
+            }
+            for (i = 1; i <= n; i++) {
+                u = order[i]
+                printf "%s|%s|%s\n", u, exp_map[u], state_map[u]
+            }
+        }
+    ' <(cat "$config_file" 2>/dev/null || true)
 }
 
 xray_check_user_logins() {
