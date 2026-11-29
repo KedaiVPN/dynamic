@@ -318,17 +318,48 @@ sed -i '/stats socket/i \    maxconn 100000\n    ulimit-n 250000' /etc/haproxy/h
 sed -i '/option dontlognull/a \    maxconn 100000\n    option tcp-smart-accept\n    option tcp-smart-connect\n    timeout tarpit 1m' /etc/haproxy/haproxy.cfg
 
 
-# HAProxy backend already configured correctly without send-proxy
-sed -i 's/ send-proxy send-proxy send-proxy send-proxy//g' /etc/haproxy/haproxy.cfg
-sed -i 's/ send-proxy//g' /etc/haproxy/haproxy.cfg
-
 # Meneruskan traffic HTTP murni (SSE/API) ke Nginx, bukan ke Dropbear
 sed -i '/acl is_http2/d' /etc/haproxy/haproxy.cfg
 sed -i '/acl is_http11/d' /etc/haproxy/haproxy.cfg
 sed -i '/use_backend ws_backend if is_http11/d' /etc/haproxy/haproxy.cfg
+sed -i '/use_backend ws_proxy_backend if is_http11/d' /etc/haproxy/haproxy.cfg
 
 sed -i '/acl is_websocket_ssl hdr(Upgrade) -i websocket/a \    acl is_http11 ssl_fc_alpn -i http/1.1\n    acl is_http2 ssl_fc_alpn -i h2' /etc/haproxy/haproxy.cfg
-sed -i '/use_backend ws_backend if is_websocket_ssl/a \    use_backend ws_backend if is_http11' /etc/haproxy/haproxy.cfg
+sed -i '/use_backend ws_\(proxy_\)\?backend if is_websocket_ssl/a \    use_backend ws_proxy_backend if is_http11' /etc/haproxy/haproxy.cfg
+
+# Route public HTTP/HTTPS frontends through dedicated proxy-protocol Nginx listeners (1011/1014)
+# while preserving non-proxy-protocol ws_backend (1010) for slowdns_demux.
+python3 - <<'PY' /etc/haproxy/haproxy.cfg 2>/dev/null || true
+import re, sys
+path = sys.argv[1]
+with open(path, 'r') as f:
+    cfg = f.read()
+
+cfg = re.sub(
+    r'(^frontend\s+(?:http|https)_frontend[\s\S]*?)(?=^backend\s|^frontend\s|\Z)',
+    lambda m: m.group(0)
+        .replace('use_backend ws_backend', 'use_backend ws_proxy_backend')
+        .replace('use_backend grpc_backend', 'use_backend grpc_proxy_backend'),
+    cfg,
+    flags=re.M,
+)
+
+# Ensure ws_backend stays on 1010 without send-proxy (for slowdns_demux)
+cfg = re.sub(
+    r'(^backend\s+ws_backend\b[\s\S]*?)(?=^backend\s|^frontend\s|\Z)',
+    'backend ws_backend\n    mode tcp\n    server ws_server 127.0.0.1:1010\n\n',
+    cfg,
+    flags=re.M,
+)
+
+if not re.search(r'^backend\s+ws_proxy_backend\b', cfg, re.M):
+    cfg += "\nbackend ws_proxy_backend\n    mode tcp\n    server ws_proxy_server 127.0.0.1:1011 send-proxy\n"
+if not re.search(r'^backend\s+grpc_proxy_backend\b', cfg, re.M):
+    cfg += "\nbackend grpc_proxy_backend\n    mode tcp\n    server grpc_proxy_server 127.0.0.1:1014 send-proxy\n"
+
+with open(path, 'w') as f:
+    f.write(cfg)
+PY
 
 # SlowDNS multiplexer (SSH / V2Ray)
 if ! grep -q 'frontend slowdns_demux' /etc/haproxy/haproxy.cfg 2>/dev/null; then
@@ -351,7 +382,6 @@ fi
 
 systemctl daemon-reload >/dev/null 2>&1
 systemctl enable haproxy >/dev/null 2>&1
-systemctl restart haproxy >/dev/null 2>&1
 
 # Fix Banner Issue.net (Hapus duplikasi SSHD)
 if download_with_retry "${REPO}/issue.net" "/etc/issue.net"; then
@@ -623,16 +653,54 @@ F2BEOF
     systemctl restart fail2ban >/dev/null 2>&1 || /etc/init.d/fail2ban restart >/dev/null 2>&1 || true
 fi
 
-# Fix Nginx Xray Routing Proxy (agar Vmess/Vless/Trojan bisa connect dari port 443)
+# Fix Nginx Xray Routing Proxy (agar Vmess/Vless/Trojan bisa connect dari port 443 + forward real IP)
 # Preserve custom aliases independently when rewriting the base template.
 mkdir -p /etc/nginx/conf.d
 touch /etc/nginx/conf.d/xray-custom-paths.inc
 chmod 644 /etc/nginx/conf.d/xray-custom-paths.inc
+
+cat >/etc/nginx/conf.d/00-realip-cf.conf <<'EOF'
+# Cloudflare edge CIDRs so CF-Connecting-IP is only trusted when $remote_addr is Cloudflare
+geo $is_cf_edge {
+    default 0;
+    173.245.48.0/20 1;
+    103.21.244.0/22 1;
+    103.22.200.0/22 1;
+    103.31.4.0/22 1;
+    141.101.64.0/18 1;
+    108.162.192.0/18 1;
+    190.93.240.0/20 1;
+    188.114.96.0/20 1;
+    197.234.240.0/22 1;
+    198.41.128.0/17 1;
+    162.158.0.0/15 1;
+    104.16.0.0/13 1;
+    104.24.0.0/14 1;
+    172.64.0.0/13 1;
+    131.0.72.0/22 1;
+}
+
+map $is_cf_edge $cf_connecting_ip_trusted {
+    1 $http_cf_connecting_ip;
+    default "";
+}
+
+map $cf_connecting_ip_trusted $client_real_ip {
+    "" $remote_addr;
+    default $cf_connecting_ip_trusted;
+}
+EOF
+
 domain=$(cat /etc/xray/domain)
 cat >/etc/nginx/conf.d/xray.conf <<EOF
 server {
     listen 1010 so_keepalive=on reuseport;
+    listen 1011 proxy_protocol so_keepalive=on reuseport;
     server_name 127.0.0.1 localhost \$domain;
+
+    set_real_ip_from 127.0.0.1;
+    set_real_ip_from ::1;
+    real_ip_header proxy_protocol;
 
     # User Optimization
     client_body_buffer_size 200K;
@@ -651,8 +719,8 @@ server {
         proxy_set_header Upgrade \$http_upgrade;
         proxy_set_header Connection "upgrade";
         proxy_set_header Host \$host;
-        proxy_set_header X-Real-IP \$remote_addr;
-        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Real-IP \$client_real_ip;
+        proxy_set_header X-Forwarded-For \$client_real_ip;
     }
 
     location ^~ /api/monitoring/stream {
@@ -660,8 +728,8 @@ server {
         proxy_http_version 1.1;
         proxy_set_header Connection "";
         proxy_set_header Host \$host;
-        proxy_set_header X-Real-IP \$remote_addr;
-        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Real-IP \$client_real_ip;
+        proxy_set_header X-Forwarded-For \$client_real_ip;
         proxy_buffering off;
         proxy_cache off;
         chunked_transfer_encoding off;
@@ -681,8 +749,8 @@ server {
         proxy_set_header Upgrade \$http_upgrade;
         proxy_set_header Connection "upgrade";
         proxy_set_header Host \$host;
-        proxy_set_header X-Real-IP \$remote_addr;
-        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Real-IP \$client_real_ip;
+        proxy_set_header X-Forwarded-For \$client_real_ip;
     }
 
     location ~ /vmess {
@@ -695,8 +763,8 @@ server {
         proxy_set_header Upgrade \$http_upgrade;
         proxy_set_header Connection "upgrade";
         proxy_set_header Host \$host;
-        proxy_set_header X-Real-IP \$remote_addr;
-        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Real-IP \$client_real_ip;
+        proxy_set_header X-Forwarded-For \$client_real_ip;
     }
 
     location ~ /trojan-ws {
@@ -709,8 +777,8 @@ server {
         proxy_set_header Upgrade \$http_upgrade;
         proxy_set_header Connection "upgrade";
         proxy_set_header Host \$host;
-        proxy_set_header X-Real-IP \$remote_addr;
-        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Real-IP \$client_real_ip;
+        proxy_set_header X-Forwarded-For \$client_real_ip;
     }
 
     location ~ /ss-ws {
@@ -723,14 +791,19 @@ server {
         proxy_set_header Upgrade \$http_upgrade;
         proxy_set_header Connection "upgrade";
         proxy_set_header Host \$host;
-        proxy_set_header X-Real-IP \$remote_addr;
-        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Real-IP \$client_real_ip;
+        proxy_set_header X-Forwarded-For \$client_real_ip;
     }
 }
 
 server {
     listen 1013 http2 so_keepalive=on reuseport;
+    listen 1014 http2 proxy_protocol so_keepalive=on reuseport;
     server_name 127.0.0.1 localhost \$domain;
+
+    set_real_ip_from 127.0.0.1;
+    set_real_ip_from ::1;
+    real_ip_header proxy_protocol;
 
     # gRPC Locations
     location ^~ /api/monitoring/stream {
@@ -738,8 +811,8 @@ server {
         proxy_http_version 1.1;
         proxy_set_header Connection "";
         proxy_set_header Host \$host;
-        proxy_set_header X-Real-IP \$remote_addr;
-        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Real-IP \$client_real_ip;
+        proxy_set_header X-Forwarded-For \$client_real_ip;
         proxy_buffering off;
         proxy_cache off;
         chunked_transfer_encoding off;
@@ -750,36 +823,37 @@ server {
         proxy_redirect off;
         grpc_set_header Host \$host;
         grpc_pass grpc://127.0.0.1:10005;
-        grpc_set_header X-Real-IP \$remote_addr;
-        grpc_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        grpc_set_header X-Real-IP \$client_real_ip;
+        grpc_set_header X-Forwarded-For \$client_real_ip;
     }
 
     location ^~ /vmess-grpc {
         proxy_redirect off;
         grpc_set_header Host \$host;
         grpc_pass grpc://127.0.0.1:10006;
-        grpc_set_header X-Real-IP \$remote_addr;
-        grpc_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        grpc_set_header X-Real-IP \$client_real_ip;
+        grpc_set_header X-Forwarded-For \$client_real_ip;
     }
 
     location ^~ /trojan-grpc {
         proxy_redirect off;
         grpc_set_header Host \$host;
         grpc_pass grpc://127.0.0.1:10007;
-        grpc_set_header X-Real-IP \$remote_addr;
-        grpc_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        grpc_set_header X-Real-IP \$client_real_ip;
+        grpc_set_header X-Forwarded-For \$client_real_ip;
     }
 
     location ^~ /ss-grpc {
         proxy_redirect off;
         grpc_set_header Host \$host;
         grpc_pass grpc://127.0.0.1:10008;
-        grpc_set_header X-Real-IP \$remote_addr;
-        grpc_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        grpc_set_header X-Real-IP \$client_real_ip;
+        grpc_set_header X-Forwarded-For \$client_real_ip;
     }
 }
 EOF
 systemctl restart nginx >/dev/null 2>&1
+systemctl restart haproxy >/dev/null 2>&1
 # --- END HOTFIX ---
 
 # Hapus script menu backup lama yang sudah tidak digunakan

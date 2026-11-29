@@ -290,7 +290,7 @@ frontend http_frontend
     tcp-request content accept if HTTP
     acl is_websocket hdr(Upgrade) -i websocket
 
-    use_backend ws_backend if is_websocket
+    use_backend ws_proxy_backend if is_websocket
     default_backend dropbear_backend
 
 frontend https_frontend
@@ -305,9 +305,9 @@ frontend https_frontend
     acl is_http11 ssl_fc_alpn -i http/1.1
     acl is_http2 ssl_fc_alpn -i h2
 
-    use_backend ws_backend if is_websocket_ssl
-    use_backend ws_backend if is_http11
-    use_backend grpc_backend if is_http2
+    use_backend ws_proxy_backend if is_websocket_ssl
+    use_backend ws_proxy_backend if is_http11
+    use_backend grpc_proxy_backend if is_http2
     default_backend dropbear_backend
 
 backend dropbear_backend
@@ -318,9 +318,17 @@ backend ws_backend
     mode tcp
     server ws_server 127.0.0.1:1010
 
+backend ws_proxy_backend
+    mode tcp
+    server ws_proxy_server 127.0.0.1:1011 send-proxy
+
 backend grpc_backend
     mode tcp
     server grpc_server 127.0.0.1:1013
+
+backend grpc_proxy_backend
+    mode tcp
+    server grpc_proxy_server 127.0.0.1:1014 send-proxy
 
 frontend slowdns_demux
     bind 127.0.0.1:10053
@@ -605,11 +613,49 @@ sed -i 's/Trojan .*         : .*/Trojan WS         : 443/g' /root/log-install.tx
 mkdir -p /etc/nginx/conf.d
 touch /etc/nginx/conf.d/xray-custom-paths.inc
 chmod 644 /etc/nginx/conf.d/xray-custom-paths.inc
+
+cat >/etc/nginx/conf.d/00-realip-cf.conf <<'EOF'
+# Cloudflare edge CIDRs so CF-Connecting-IP is only trusted when $remote_addr is Cloudflare
+geo $is_cf_edge {
+    default 0;
+    173.245.48.0/20 1;
+    103.21.244.0/22 1;
+    103.22.200.0/22 1;
+    103.31.4.0/22 1;
+    141.101.64.0/18 1;
+    108.162.192.0/18 1;
+    190.93.240.0/20 1;
+    188.114.96.0/20 1;
+    197.234.240.0/22 1;
+    198.41.128.0/17 1;
+    162.158.0.0/15 1;
+    104.16.0.0/13 1;
+    104.24.0.0/14 1;
+    172.64.0.0/13 1;
+    131.0.72.0/22 1;
+}
+
+map $is_cf_edge $cf_connecting_ip_trusted {
+    1 $http_cf_connecting_ip;
+    default "";
+}
+
+map $cf_connecting_ip_trusted $client_real_ip {
+    "" $remote_addr;
+    default $cf_connecting_ip_trusted;
+}
+EOF
+
 rm -fr /etc/nginx/conf.d/xray.conf
 cat >/etc/nginx/conf.d/xray.conf <<EOF
 server {
     listen 1010 so_keepalive=on reuseport;
+    listen 1011 proxy_protocol so_keepalive=on reuseport;
     server_name 127.0.0.1 localhost $domain;
+
+    set_real_ip_from 127.0.0.1;
+    set_real_ip_from ::1;
+    real_ip_header proxy_protocol;
 
     # User Optimization
     client_body_buffer_size 200K;
@@ -628,8 +674,8 @@ server {
         proxy_set_header Upgrade \$http_upgrade;
         proxy_set_header Connection "upgrade";
         proxy_set_header Host \$host;
-        proxy_set_header X-Real-IP \$remote_addr;
-        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Real-IP \$client_real_ip;
+        proxy_set_header X-Forwarded-For \$client_real_ip;
     }
 
     location ~ \.php$ {
@@ -653,8 +699,8 @@ server {
         proxy_set_header Upgrade \$http_upgrade;
         proxy_set_header Connection "upgrade";
         proxy_set_header Host \$host;
-        proxy_set_header X-Real-IP \$remote_addr;
-        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Real-IP \$client_real_ip;
+        proxy_set_header X-Forwarded-For \$client_real_ip;
     }
 
     location ~ /vmess {
@@ -667,8 +713,8 @@ server {
         proxy_set_header Upgrade \$http_upgrade;
         proxy_set_header Connection "upgrade";
         proxy_set_header Host \$host;
-        proxy_set_header X-Real-IP \$remote_addr;
-        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Real-IP \$client_real_ip;
+        proxy_set_header X-Forwarded-For \$client_real_ip;
     }
 
     location ~ /trojan-ws {
@@ -681,8 +727,8 @@ server {
         proxy_set_header Upgrade \$http_upgrade;
         proxy_set_header Connection "upgrade";
         proxy_set_header Host \$host;
-        proxy_set_header X-Real-IP \$remote_addr;
-        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Real-IP \$client_real_ip;
+        proxy_set_header X-Forwarded-For \$client_real_ip;
     }
 
     location ~ /ss-ws {
@@ -695,8 +741,8 @@ server {
         proxy_set_header Upgrade \$http_upgrade;
         proxy_set_header Connection "upgrade";
         proxy_set_header Host \$host;
-        proxy_set_header X-Real-IP \$remote_addr;
-        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Real-IP \$client_real_ip;
+        proxy_set_header X-Forwarded-For \$client_real_ip;
     }
 
     location ^~ /api/monitoring/stream {
@@ -704,8 +750,8 @@ server {
         proxy_http_version 1.1;
         proxy_set_header Connection "";
         proxy_set_header Host \$host;
-        proxy_set_header X-Real-IP \$remote_addr;
-        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Real-IP \$client_real_ip;
+        proxy_set_header X-Forwarded-For \$client_real_ip;
         proxy_buffering off;
         proxy_cache off;
         chunked_transfer_encoding off;
@@ -718,7 +764,12 @@ server {
 
 server {
     listen 1013 http2 so_keepalive=on reuseport;
+    listen 1014 http2 proxy_protocol so_keepalive=on reuseport;
     server_name 127.0.0.1 localhost $domain;
+
+    set_real_ip_from 127.0.0.1;
+    set_real_ip_from ::1;
+    real_ip_header proxy_protocol;
 
     # gRPC Locations
     location ^~ /api/monitoring/stream {
@@ -726,8 +777,8 @@ server {
         proxy_http_version 1.1;
         proxy_set_header Connection "";
         proxy_set_header Host \$host;
-        proxy_set_header X-Real-IP \$remote_addr;
-        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Real-IP \$client_real_ip;
+        proxy_set_header X-Forwarded-For \$client_real_ip;
         proxy_buffering off;
         proxy_cache off;
         chunked_transfer_encoding off;
@@ -738,32 +789,32 @@ server {
         proxy_redirect off;
         grpc_set_header Host \$host;
         grpc_pass grpc://127.0.0.1:10005;
-        grpc_set_header X-Real-IP \$remote_addr;
-        grpc_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        grpc_set_header X-Real-IP \$client_real_ip;
+        grpc_set_header X-Forwarded-For \$client_real_ip;
     }
 
     location ^~ /vmess-grpc {
         proxy_redirect off;
         grpc_set_header Host \$host;
         grpc_pass grpc://127.0.0.1:10006;
-        grpc_set_header X-Real-IP \$remote_addr;
-        grpc_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        grpc_set_header X-Real-IP \$client_real_ip;
+        grpc_set_header X-Forwarded-For \$client_real_ip;
     }
 
     location ^~ /trojan-grpc {
         proxy_redirect off;
         grpc_set_header Host \$host;
         grpc_pass grpc://127.0.0.1:10007;
-        grpc_set_header X-Real-IP \$remote_addr;
-        grpc_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        grpc_set_header X-Real-IP \$client_real_ip;
+        grpc_set_header X-Forwarded-For \$client_real_ip;
     }
 
     location ^~ /ss-grpc {
         proxy_redirect off;
         grpc_set_header Host \$host;
         grpc_pass grpc://127.0.0.1:10008;
-        grpc_set_header X-Real-IP \$remote_addr;
-        grpc_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        grpc_set_header X-Real-IP \$client_real_ip;
+        grpc_set_header X-Forwarded-For \$client_real_ip;
     }
 }
 EOF
