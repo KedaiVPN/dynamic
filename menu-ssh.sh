@@ -766,7 +766,7 @@ echo -e "${BIRed} ╠═══════════════════�
 echo -e "${BIRed} ║   ${BIRed}[${BIWhite} 1${BIRed}]${BIWhite} Add Account SSH                              ${BIRed}║${NC}"
 echo -e "${BIRed} ║   ${BIRed}[${BIWhite} 2${BIRed}]${BIWhite} Delete Account SSH                           ${BIRed}║${NC}"
 echo -e "${BIRed} ║   ${BIRed}[${BIWhite} 3${BIRed}]${BIWhite} Renew Account SSH                            ${BIRed}║${NC}"
-echo -e "${BIRed} ║   ${BIRed}[${BIWhite} 4${BIRed}]${BIWhite} Check User SSH                               ${BIRed}║${NC}"
+echo -e "${BIRed} ║   ${BIRed}[${BIWhite} 4${BIRed}]${BIWhite} Cek User Login                               ${BIRed}║${NC}"
 echo -e "${BIRed} ║   ${BIRed}[${BIWhite} 5${BIRed}]${BIWhite} Multilogin SSH                               ${BIRed}║${NC}"
 echo -e "${BIRed} ║   ${BIRed}[${BIWhite} 6${BIRed}]${BIWhite} Auto Delete user Expired                     ${BIRed}║${NC}"
 echo -e "${BIRed} ║   ${BIRed}[${BIWhite} 7${BIRed}]${BIWhite} Auto Kill user SSH                           ${BIRed}║${NC}"
