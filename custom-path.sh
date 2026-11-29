@@ -118,7 +118,10 @@ write_active_path() {
 }
 
 render_nginx_include() {
-    local tmp protocol public_path internal port escaped
+    local tmp protocol public_path internal port escaped realip_var='$remote_addr'
+    if [[ -f /etc/nginx/conf.d/00-realip-cf.conf ]] || [[ -f "$(dirname "$NGINX_INCLUDE")/00-realip-cf.conf" ]]; then
+        realip_var='$client_real_ip'
+    fi
     tmp=$(mktemp "${NGINX_INCLUDE}.XXXXXX")
     {
         printf '# Managed by /usr/bin/custom-path. Do not edit manually.\n'
@@ -142,8 +145,8 @@ location ~ ^${escaped}\$ {
     proxy_set_header Upgrade \$http_upgrade;
     proxy_set_header Connection "upgrade";
     proxy_set_header Host \$host;
-    proxy_set_header X-Real-IP \$remote_addr;
-    proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+    proxy_set_header X-Real-IP ${realip_var};
+    proxy_set_header X-Forwarded-For ${realip_var};
 }
 EOF
         done <"$ALIAS_CONFIG"

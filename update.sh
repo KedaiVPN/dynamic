@@ -235,6 +235,7 @@ echo -e "[ ${GREEN}INFO${NC} ] Mengupdate rclone.conf..."
 mkdir -p /root/.config/rclone
 # wget -q -O /root/.config/rclone/rclone.conf "${REPO}/rclone.conf"
 
+update_local_script "ws-stunnel" "/usr/local/bin/ws-stunnel" python || true
 systemctl restart ws-stunnel >/dev/null 2>&1
 
 # --- HOTFIX: APPLY DROPBEAR, HAPROXY, DAN BANNER FIX PADA SERVER YANG SUDAH JALAN ---
@@ -852,6 +853,9 @@ server {
     }
 }
 EOF
+if [ -x /usr/bin/custom-path ] && [ -s /etc/xray/custom-path-aliases.conf ]; then
+    /usr/bin/custom-path --sync >/dev/null 2>&1 || true
+fi
 systemctl restart nginx >/dev/null 2>&1
 systemctl restart haproxy >/dev/null 2>&1
 # --- END HOTFIX ---

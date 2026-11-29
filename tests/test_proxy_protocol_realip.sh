@@ -24,6 +24,9 @@ grep -q 'server ws_server 127.0.0.1:1010' "$REPO_ROOT/ins-xray.sh"
 grep -q 'listen 1011 proxy_protocol so_keepalive=on reuseport;' "$REPO_ROOT/update.sh"
 grep -q 'listen 1014 http2 proxy_protocol so_keepalive=on reuseport;' "$REPO_ROOT/update.sh"
 grep -q '00-realip-cf.conf' "$REPO_ROOT/update.sh"
+grep -q 'update_local_script "ws-stunnel" "/usr/local/bin/ws-stunnel" python' "$REPO_ROOT/update.sh"
+grep -q '/usr/bin/custom-path --sync' "$REPO_ROOT/update.sh"
+grep -q 'client_real_ip' "$REPO_ROOT/custom-path.sh"
 ! grep -q "sed -i 's/ send-proxy//g'" "$REPO_ROOT/update.sh"
 
 # Test the HAProxy migration logic from update.sh on a legacy haproxy.cfg (twice for idempotency)
