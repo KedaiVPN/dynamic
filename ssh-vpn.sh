@@ -497,7 +497,15 @@ Check_And_Add_Line "/etc/sysctl.conf" "net.ipv4.tcp_syncookies = 1"
 Check_And_Add_Line "/etc/sysctl.conf" "net.ipv4.tcp_tw_reuse = 1"
 Check_And_Add_Line "/etc/sysctl.conf" "net.ipv4.tcp_fin_timeout = 15"
 Check_And_Add_Line "/etc/sysctl.conf" "net.ipv4.tcp_keepalive_time = 1200"
-Check_And_Add_Line "/etc/sysctl.conf" "net.ipv4.ip_local_port_range = 10000 65000"
+sed -i '/^[[:space:]]*net\.ipv4\.ip_local_port_range[[:space:]]*=/d' /etc/sysctl.conf 2>/dev/null || true
+sed -i '/^[[:space:]]*net\.ipv4\.ip_local_reserved_ports[[:space:]]*=/d' /etc/sysctl.conf 2>/dev/null || true
+mkdir -p /etc/sysctl.d
+cat > /etc/sysctl.d/99-xray-ports.conf << 'EOF'
+net.ipv4.ip_local_port_range = 11000 65000
+net.ipv4.ip_local_reserved_ports = 10000-10100
+EOF
+sysctl -w net.ipv4.ip_local_port_range="11000 65000" >/dev/null 2>&1 || true
+sysctl -w net.ipv4.ip_local_reserved_ports="10000-10100" >/dev/null 2>&1 || true
 Check_And_Add_Line "/etc/sysctl.conf" "net.ipv4.tcp_max_syn_backlog = 65535"
 Check_And_Add_Line "/etc/sysctl.conf" "net.ipv4.tcp_max_tw_buckets = 2000000"
 Check_And_Add_Line "/etc/sysctl.conf" "net.ipv4.tcp_fastopen = 3"

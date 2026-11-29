@@ -448,6 +448,14 @@ net.core.rmem_max = 67108864
 net.core.wmem_max = 67108864
 net.core.netdev_max_backlog = 250000
 EOF
+sed -i '/^[[:space:]]*net\.ipv4\.ip_local_port_range[[:space:]]*=/d' /etc/sysctl.conf 2>/dev/null || true
+sed -i '/^[[:space:]]*net\.ipv4\.ip_local_reserved_ports[[:space:]]*=/d' /etc/sysctl.conf 2>/dev/null || true
+cat > /etc/sysctl.d/99-xray-ports.conf << 'EOF'
+net.ipv4.ip_local_port_range = 11000 65000
+net.ipv4.ip_local_reserved_ports = 10000-10100
+EOF
+sysctl -w net.ipv4.ip_local_port_range="11000 65000" >/dev/null 2>&1 || true
+sysctl -w net.ipv4.ip_local_reserved_ports="10000-10100" >/dev/null 2>&1 || true
 sysctl -w net.core.rmem_default=8388608 >/dev/null 2>&1 || true
 sysctl -w net.core.wmem_default=8388608 >/dev/null 2>&1 || true
 sysctl -w net.core.rmem_max=67108864 >/dev/null 2>&1 || true
