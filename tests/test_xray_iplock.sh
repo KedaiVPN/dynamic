@@ -195,7 +195,7 @@ if ! grep -q '"email": "u_one"' "$CFG"; then
     exit 1
 fi
 
-# Append NEW multi-login connections after T_UNLOCK => MUST automatically re-lock u_one!
+# Append NEW multi-login connections DURING 5-minute cooldown (T_UNLOCK + 40..45s)
 T_NEW1=$(date -d "@$((T_UNLOCK + 40))" '+%Y/%m/%d %H:%M:%S')
 T_NEW2=$(date -d "@$((T_UNLOCK + 45))" '+%Y/%m/%d %H:%M:%S')
 cat >> "$LOG" <<EOF
@@ -203,12 +203,45 @@ ${T_NEW1} from 10.20.1.1:0 accepted tcp:1.1.1.1:443 email: u_one
 ${T_NEW2} from 10.20.1.2:0 accepted tcp:8.8.8.8:443 email: u_one
 EOF
 
+# At T_UNLOCK + 60s and T_UNLOCK + 299s: still inside 5m cooldown => MUST NOT re-lock
 run_iplock "$((T_UNLOCK + 60))"
-if grep -q '"email": "u_one"' "$CFG"; then
-    echo "FAIL: u_one should have been re-locked after continued multi-login" >&2
+if ! grep -q '"email": "u_one"' "$CFG"; then
+    echo "FAIL: u_one was re-locked during 5m cooldown (+60s)" >&2
     exit 1
 fi
-grep -q "^u_one 11111111-1111-1111-1111-111111111111 2030-01-01 $((T_UNLOCK + 60 + 300))$" "$TMP/limit/iplock-vless"
+run_iplock "$((T_UNLOCK + 299))"
+if ! grep -q '"email": "u_one"' "$CFG"; then
+    echo "FAIL: u_one was re-locked during 5m cooldown (+299s)" >&2
+    exit 1
+fi
+
+# At T_UNLOCK + 300s with only cooldown-period connections (+40..45s) => still stays unlocked!
+# Wait: global_cutoff is +180s, and even if connections were at +250s, min_ts = lu + 300 ignores them.
+T_COOLDOWN_LATE1=$(date -d "@$((T_UNLOCK + 240))" '+%Y/%m/%d %H:%M:%S')
+T_COOLDOWN_LATE2=$(date -d "@$((T_UNLOCK + 250))" '+%Y/%m/%d %H:%M:%S')
+cat >> "$LOG" <<EOF
+${T_COOLDOWN_LATE1} from 10.20.2.1:0 accepted tcp:1.1.1.1:443 email: u_one
+${T_COOLDOWN_LATE2} from 10.20.2.2:0 accepted tcp:8.8.8.8:443 email: u_one
+EOF
+run_iplock "$((T_UNLOCK + 300))"
+if ! grep -q '"email": "u_one"' "$CFG"; then
+    echo "FAIL: connections made during cooldown should not trigger immediate re-lock at +300s" >&2
+    exit 1
+fi
+
+# After 5m cooldown ends, NEW multi-login connections at T_UNLOCK + 310..320s MUST re-lock u_one!
+T_POST1=$(date -d "@$((T_UNLOCK + 310))" '+%Y/%m/%d %H:%M:%S')
+T_POST2=$(date -d "@$((T_UNLOCK + 320))" '+%Y/%m/%d %H:%M:%S')
+cat >> "$LOG" <<EOF
+${T_POST1} from 10.20.3.1:0 accepted tcp:1.1.1.1:443 email: u_one
+${T_POST2} from 10.20.3.2:0 accepted tcp:8.8.8.8:443 email: u_one
+EOF
+run_iplock "$((T_UNLOCK + 360))"
+if grep -q '"email": "u_one"' "$CFG"; then
+    echo "FAIL: u_one should have been re-locked after cooldown ended" >&2
+    exit 1
+fi
+grep -q "^u_one 11111111-1111-1111-1111-111111111111 2030-01-01 $((T_UNLOCK + 360 + 300))$" "$TMP/limit/iplock-vless"
 
 # Disabled flag disables enforcement
 touch "$DIS_FILE"

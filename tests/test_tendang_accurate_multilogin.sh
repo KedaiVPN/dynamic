@@ -220,4 +220,41 @@ grep -qE '^wsuser[[:space:]]+\| 182\.1\.2\.3$' <<< "$cek_out" || { echo "FAIL: w
 grep -qE '^dropuser[[:space:]]+\| 127\.0\.0\.1$' <<< "$cek_out" || { echo "FAIL: dropuser missing in cek()"; echo "$cek_out"; exit 1; }
 ! grep -qE '^root[[:space:]]+\|' <<< "$cek_out" || { echo "FAIL: root should not appear in cek()"; echo "$cek_out"; exit 1; }
 
-echo "PASS: tendang accurate multi-login detection, grace period, lock, kill, and auto-unlock"
+# --- Scenario 8: 5-minute post-unlock cooldown prevents immediate SSH re-lock ---
+: > "$TMP/actions.log"
+: > "$TMP/log-limit.txt"
+[[ -f "$TMP/run/abuser.lastunlock" ]] || { echo "FAIL: abuser.lastunlock not recorded on unlock"; exit 1; }
+cd_pid1=$(python3 -c 'import subprocess; p = subprocess.Popen(["sleep", "30"]); print(p.pid)')
+cd_pid2=$(python3 -c 'import subprocess; p = subprocess.Popen(["sleep", "30"]); print(p.pid)')
+trap 'kill -9 "$real_kill_pid" "$real_kill_pid2" "$cd_pid1" "$cd_pid2" 2>/dev/null || true; rm -rf "$TMP"' EXIT
+cat > "$TMP/bin/ss" <<EOF
+#!/bin/bash
+if [[ "\$*" == *"-tlnp"* ]]; then
+    echo 'LISTEN 0 128 0.0.0.0:22 0.0.0.0:* users:(("sshd",pid=100,fd=5))'
+    exit 0
+fi
+cat <<EEOF
+ESTAB 0 0 127.0.0.1:22 127.0.0.1:52001 users:(("sshd",pid=$cd_pid1,fd=4))
+ESTAB 0 0 127.0.0.1:22 127.0.0.1:52002 users:(("sshd",pid=$cd_pid2,fd=4))
+EEOF
+EOF
+cat > "$TMP/bin/ps" <<EOF
+#!/bin/bash
+cat <<PEOF
+ $cd_pid1   100  200 abuser   sshd: abuser
+ $cd_pid2   100  150 abuser   sshd: abuser
+PEOF
+EOF
+chmod +x "$TMP/bin/ss" "$TMP/bin/ps"
+
+run_tendang
+if grep -q '^usermod -L abuser$' "$TMP/actions.log"; then
+    echo "FAIL: abuser was re-locked during 5m post-unlock cooldown" >&2
+    exit 1
+fi
+
+echo $(( $(date +%s) - 305 )) > "$TMP/run/abuser.lastunlock"
+run_tendang
+grep -q '^usermod -L abuser$' "$TMP/actions.log" || { echo "FAIL: abuser should be re-locked after 5m cooldown expires"; exit 1; }
+
+echo "PASS: tendang accurate multi-login detection, grace period, lock, kill, auto-unlock, and 5m cooldown"

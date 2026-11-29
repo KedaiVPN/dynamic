@@ -14,6 +14,7 @@ XRAY_AUTOLOCK_DURATION_FILE="${XRAY_AUTOLOCK_DURATION_FILE:-/etc/xray/autolock-d
 XRAY_AUTOLOCK_DISABLED_FILE="${XRAY_AUTOLOCK_DISABLED_FILE:-/etc/xray/autolock-disabled}"
 XRAY_IPLOCK_LOG="${XRAY_IPLOCK_LOG:-/root/log-xray-iplock.txt}"
 XRAY_IPLOCK_WINDOW_SEC="${XRAY_IPLOCK_WINDOW_SEC:-120}"
+XRAY_IPLOCK_COOLDOWN_SEC="${XRAY_IPLOCK_COOLDOWN_SEC:-300}"
 XRAY_IPLOCK_RUN_LOCK="${XRAY_IPLOCK_RUN_LOCK:-/run/xray-iplock.lock}"
 XRAY_SKIP_RESTART="${XRAY_SKIP_RESTART:-0}"
 XRAY_NOW_EPOCH="${XRAY_NOW_EPOCH:-}"
@@ -162,14 +163,15 @@ for proto in vmess vless trojan; do
 done
 
 # Phase 2: Detect active multi-login IP violations across all protocols
-VIOLATIONS=$(python3 - "$XRAY_CONFIG" "$XRAY_LIMIT_DIR" "$XRAY_ACCESS_LOG" "$XRAY_IPLOCK_WINDOW_SEC" "$NOW_EPOCH" <<'PY'
+VIOLATIONS=$(python3 - "$XRAY_CONFIG" "$XRAY_LIMIT_DIR" "$XRAY_ACCESS_LOG" "$XRAY_IPLOCK_WINDOW_SEC" "$NOW_EPOCH" "$XRAY_IPLOCK_COOLDOWN_SEC" <<'PY'
 import datetime
 import os
 import re
 import sys
 
-config_file, limit_dir, access_log, win_s, now_s = sys.argv[1:6]
+config_file, limit_dir, access_log, win_s, now_s, cd_s = sys.argv[1:7]
 window = int(win_s) if win_s.isdigit() and int(win_s) > 0 else 120
+cooldown = int(cd_s) if cd_s.isdigit() and int(cd_s) >= 0 else 300
 now_ts = int(now_s) if now_s.isdigit() else int(datetime.datetime.now().timestamp())
 global_cutoff = now_ts - window
 
@@ -271,7 +273,12 @@ for proto in ("vmess", "vless", "trojan"):
         if ip_limit <= 0:
             continue
         lu = last_unlock.get(user, 0)
-        min_ts = max(global_cutoff, lu + 1) if lu > 0 else global_cutoff
+        if lu > 0:
+            if now_ts < lu + cooldown:
+                continue
+            min_ts = max(global_cutoff, lu + cooldown)
+        else:
+            min_ts = global_cutoff
         candidates.setdefault(user, []).append((proto, uuid_val, exp, ip_limit, min_ts))
 
 if not candidates:

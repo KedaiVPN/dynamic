@@ -22,6 +22,7 @@ fi
 # Configuration (allow overrides for testing)
 DEFAULT_LIMIT="${DEFAULT_LIMIT:-1}"
 DEFAULT_DURATION="${DEFAULT_DURATION:-5}"
+COOLDOWN_SEC="${COOLDOWN_SEC:-300}"
 MIN_SESSION_AGE_SEC="${MIN_SESSION_AGE_SEC:-75}"
 LIMIT_FILE="${LIMIT_FILE:-/etc/ssh/limit-user.conf}"
 DURATION_FILE="${DURATION_FILE:-/etc/ssh/autokill-duration.conf}"
@@ -74,6 +75,7 @@ if [ -d "$RUN_LOCK_DIR" ]; then
         unlock_at=$(awk 'NF{print $1; exit}' "$unlock_file" 2>/dev/null)
         if [[ "$unlock_at" =~ ^[0-9]+$ ]] && [ "$now_epoch" -ge "$unlock_at" ]; then
             usermod -U "$locked_user" >/dev/null 2>&1 || true
+            echo "$now_epoch" > "$RUN_LOCK_DIR/$locked_user.lastunlock"
             rm -f "$unlock_file" "/tmp/lock-$locked_user"
             if [ -f "$LOG_FILE" ]; then
                 sed -i "/ - $locked_user - /d" "$LOG_FILE" 2>/dev/null || true
@@ -288,6 +290,15 @@ for user in "${!USER_MATURE_COUNT[@]}"; do
         lock_file="/tmp/lock-$user"
         unlock_file="$RUN_LOCK_DIR/$user.unlock"
 
+        # Post-unlock cooldown (default 5 minutes): prevent immediate re-lock after auto/manual unlock
+        lastunlock_file="$RUN_LOCK_DIR/$user.lastunlock"
+        if [ -f "$lastunlock_file" ]; then
+            last_unlock_at=$(awk 'NF{print $1; exit}' "$lastunlock_file" 2>/dev/null)
+            if [[ "$last_unlock_at" =~ ^[0-9]+$ ]] && [ "$(( $(date +%s) - last_unlock_at ))" -lt "$COOLDOWN_SEC" ]; then
+                continue
+            fi
+        fi
+
         # Cleanup stale lock marker if admin unlocked outside tendang
         if [ -f "$lock_file" ] && ! passwd -S "$user" 2>/dev/null | awk '{print $2}' | grep -q "L"; then
             rm -f "$lock_file" "$unlock_file"
@@ -315,7 +326,7 @@ for user in "${!USER_MATURE_COUNT[@]}"; do
             fi
 
             # Schedule Unlock
-            (sleep $((duration * 60)) && usermod -U "$user" >/dev/null 2>&1 && rm -f "$lock_file" "$unlock_file" && sed -i "/ - $user - /d" "$LOG_FILE" 2>/dev/null || true) >/dev/null 2>&1 &
+            (sleep $((duration * 60)) && usermod -U "$user" >/dev/null 2>&1 && mkdir -p "$RUN_LOCK_DIR" && date +%s > "$RUN_LOCK_DIR/$user.lastunlock" && rm -f "$lock_file" "$unlock_file" && sed -i "/ - $user - /d" "$LOG_FILE" 2>/dev/null || true) >/dev/null 2>&1 &
         fi
     fi
 done

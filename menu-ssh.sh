@@ -660,6 +660,8 @@ if id -u "$Login" >/dev/null 2>&1; then
         read -p "Apakah anda ingin meng-UNLOCK user ini? (y/n): " confirm
         if [[ "$confirm" == "y" || "$confirm" == "Y" ]]; then
             usermod -U "$Login"
+            mkdir -p /run/ssh-autokill
+            date +%s > "/run/ssh-autokill/$Login.lastunlock"
             rm -f "/tmp/lock-$Login" "/run/ssh-autokill/$Login.unlock"
             sed -i "/ - $Login - /d" /root/log-limit.txt
             echo -e "${GREEN}User $Login telah di-UNLOCK.${NC}"
