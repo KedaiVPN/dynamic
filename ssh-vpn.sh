@@ -348,6 +348,18 @@ if ! grep -qE '^[[:space:]]*MaxStartups[[:space:]]+60:30:200' /etc/ssh/sshd_conf
     sed -i '/^[[:space:]]*MaxStartups[[:space:]]\+/d' /etc/ssh/sshd_config
     printf 'MaxStartups 60:30:200\n' >> /etc/ssh/sshd_config
 fi
+if ! grep -qE '^[[:space:]]*ClientAliveInterval[[:space:]]+20' /etc/ssh/sshd_config; then
+    sed -i '/^[[:space:]]*ClientAliveInterval[[:space:]]\+/d' /etc/ssh/sshd_config
+    printf 'ClientAliveInterval 20\n' >> /etc/ssh/sshd_config
+fi
+if ! grep -qE '^[[:space:]]*ClientAliveCountMax[[:space:]]+3' /etc/ssh/sshd_config; then
+    sed -i '/^[[:space:]]*ClientAliveCountMax[[:space:]]\+/d' /etc/ssh/sshd_config
+    printf 'ClientAliveCountMax 3\n' >> /etc/ssh/sshd_config
+fi
+if ! grep -qE '^[[:space:]]*TCPKeepAlive[[:space:]]+yes' /etc/ssh/sshd_config; then
+    sed -i '/^[[:space:]]*TCPKeepAlive[[:space:]]\+/d' /etc/ssh/sshd_config
+    printf 'TCPKeepAlive yes\n' >> /etc/ssh/sshd_config
+fi
 
 systemctl daemon-reload >/dev/null 2>&1
 systemctl start ssh >/dev/null 2>&1

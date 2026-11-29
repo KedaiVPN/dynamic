@@ -457,16 +457,15 @@ case $AutoKill in
                 echo -e ""
                 sleep 1
                 clear && printf '\033[3J'
-                echo > /etc/cron.d/tendang
-                echo "# Autokill" >/etc/cron.d/tendan
+                echo "# Autokill" > /etc/cron.d/tendang
                 mkdir -p /etc/ssh
                 echo "5" > /etc/ssh/autokill-duration.conf
-                echo "*/5 * * * *  root /usr/bin/tendang" >>/etc/cron.d/tendang && chmod +x /etc/cron.d/tendang
+                echo "* * * * *  root /usr/bin/tendang" >>/etc/cron.d/tendang && chmod 644 /etc/cron.d/tendang
                 echo "" > /root/log-limit.txt
                 echo -e ""
                 echo -e "======================================"
                 echo -e ""
-                echo -e "      AutoKill Every     : 5 Minutes"      
+                echo -e "      AutoKill Lock      : 5 Minutes (Check: 1m)"      
                 echo -e ""
                 echo -e "======================================"
                 service cron reload >/dev/null 2>&1
@@ -476,16 +475,15 @@ case $AutoKill in
                 echo -e ""
                 sleep 1
                 clear && printf '\033[3J'
-                echo > /etc/cron.d/tendang
-                echo "# Autokill" >/etc/cron.d/tendang
+                echo "# Autokill" > /etc/cron.d/tendang
                 mkdir -p /etc/ssh
                 echo "10" > /etc/ssh/autokill-duration.conf
-                echo "*/10 * * * *  root /usr/bin/tendang" >>/etc/cron.d/tendang && chmod +x /etc/cron.d/tendang
+                echo "* * * * *  root /usr/bin/tendang" >>/etc/cron.d/tendang && chmod 644 /etc/cron.d/tendang
                 echo "" > /root/log-limit.txt
                 echo -e ""
                 echo -e "======================================"
                 echo -e ""
-                echo -e "      AutoKill Every     : 10 Minutes"
+                echo -e "      AutoKill Lock      : 10 Minutes (Check: 1m)"
                 echo -e ""
                 echo -e "======================================"
                 service cron reload >/dev/null 2>&1
@@ -495,24 +493,24 @@ case $AutoKill in
                 echo -e ""
                 sleep 1
                 clear && printf '\033[3J'
-                echo > /etc/cron.d/tendang
-                echo "# Autokill" >/etc/cron.d/tendang
+                echo "# Autokill" > /etc/cron.d/tendang
                 mkdir -p /etc/ssh
                 echo "15" > /etc/ssh/autokill-duration.conf
-                echo "*/15 * * * *  root /usr/bin/tendang" >>/etc/cron.d/tendang && chmod +x /etc/cron.d/tendang
+                echo "* * * * *  root /usr/bin/tendang" >>/etc/cron.d/tendang && chmod 644 /etc/cron.d/tendang
                 echo "" > /root/log-limit.txt
                 echo -e ""
                 echo -e "======================================"
                 echo -e ""
-                echo -e "      AutoKill Every     : 15 Minutes"
+                echo -e "      AutoKill Lock      : 15 Minutes (Check: 1m)"
                 echo -e ""
                 echo -e "======================================"
                 service cron reload >/dev/null 2>&1
                 service cron restart >/dev/null 2>&1          
                 ;;
                 4)
-                rm -fr /etc/cron.d/tendang
+                rm -fr /etc/cron.d/tendang /etc/cron.d/tendan
                 rm -f /etc/ssh/autokill-duration.conf
+                rm -rf /run/ssh-autokill
                 echo "" > /root/log-limit.txt
                 echo -e ""
                 echo -e "======================================"
@@ -572,7 +570,7 @@ if id -u "$Login" >/dev/null 2>&1; then
         read -p "Apakah anda ingin meng-UNLOCK user ini? (y/n): " confirm
         if [[ "$confirm" == "y" || "$confirm" == "Y" ]]; then
             usermod -U "$Login"
-            rm -f "/tmp/lock-$Login"
+            rm -f "/tmp/lock-$Login" "/run/ssh-autokill/$Login.unlock"
             sed -i "/ - $Login - /d" /root/log-limit.txt
             echo -e "${GREEN}User $Login telah di-UNLOCK.${NC}"
         else
