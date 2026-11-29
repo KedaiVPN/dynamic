@@ -14,8 +14,14 @@ if ! id "$user" >/dev/null 2>&1; then
   exit 1
 fi
 
-# 1. Delete Linux System User
-userdel -f "$user" >/dev/null 2>&1
+# 1. Kill active sessions & Delete Linux System User
+loginctl terminate-user "$user" >/dev/null 2>&1 || true
+for _pid in $(ps -u "$user" -o pid= 2>/dev/null); do kill -9 "$_pid" >/dev/null 2>&1 || true; done
+sleep 0.3
+if ! userdel -f "$user" >/dev/null 2>&1; then
+  echo '{"status": "error", "message": "Failed to delete system user"}'
+  exit 1
+fi
 
 # 2. Remove SSH records
 sed -i "/^$user ssh /d" /etc/expired-users.db

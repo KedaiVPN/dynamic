@@ -38,10 +38,17 @@ found=0
 
 # Delete SSH User if exists
 if getent passwd "$Pengguna" > /dev/null 2>&1; then
+    loginctl terminate-user "$Pengguna" >/dev/null 2>&1 || true
+    for _pid in $(ps -u "$Pengguna" -o pid= 2>/dev/null); do kill -9 "$_pid" >/dev/null 2>&1 || true; done
+    sleep 0.3
     userdel -f "$Pengguna" > /dev/null 2>&1
-    sed -i "/^$Pengguna ssh /d" /etc/expired-users.db 2>/dev/null
-    sed -i "/^$Pengguna /d" /etc/ssh/limit-user.conf 2>/dev/null
-    found=1
+    if ! getent passwd "$Pengguna" > /dev/null 2>&1; then
+        sed -i "/^$Pengguna ssh /d" /etc/expired-users.db 2>/dev/null
+        sed -i "/^$Pengguna /d" /etc/ssh/limit-user.conf 2>/dev/null
+        found=1
+    else
+        echo -e "${EROR} Gagal menghapus SSH user '$Pengguna' (masih ada di /etc/passwd)."
+    fi
 fi
 
 # Delete Xray VMess & VLess User if exists

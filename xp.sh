@@ -89,7 +89,15 @@ while read -r line; do
                 # So we probably need to ask for a NEW password during restore for SSH.
 
                 pass="merged-hashed" # Placeholder
-                userdel --force "$user"
+                loginctl terminate-user "$user" >/dev/null 2>&1 || true
+                for _pid in $(ps -u "$user" -o pid= 2>/dev/null); do kill -9 "$_pid" >/dev/null 2>&1 || true; done
+                sleep 0.2
+                userdel_rc=0
+                userdel --force "$user" >/dev/null 2>&1 || userdel_rc=$?
+                if [ "$userdel_rc" -ne 0 ] && [ "$userdel_rc" -ne 6 ]; then
+                    echo -e "${RED}Failed to remove SSH user $user (exit $userdel_rc); keeping DB entry${NC}"
+                    continue
+                fi
                 if [ -f "$SSH_LIMIT_FILE" ]; then
                     sed -i "/^$user /d" "$SSH_LIMIT_FILE"
                 fi

@@ -77,6 +77,20 @@ export NETWORK_IFACE="$(ip route show to default | awk '{print $5}')"
 
 
 clear && printf '\033[3J'
+# Resolve display expiry from /etc/expired-users.db (exact timestamp) with chage fallback
+function format_ssh_exp() {
+    local akun="$1"
+    local exp_ts=""
+    if [ -f /etc/expired-users.db ]; then
+        exp_ts=$(awk -v u="$akun" '$1==u && $2=="ssh" {print $3; exit}' /etc/expired-users.db 2>/dev/null)
+    fi
+    if [[ "$exp_ts" =~ ^[0-9]+$ ]]; then
+        date -d "@$exp_ts" "+%d %b %y %H:%M" 2>/dev/null
+        return
+    fi
+    chage -l "$akun" 2>/dev/null | grep "Account expires" | awk -F": " '{print $2}'
+}
+
 function del(){
 clear && printf '\033[3J'
 echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
@@ -88,7 +102,7 @@ while read expired
 do
 AKUN="$(echo $expired | cut -d: -f1)"
 ID="$(echo $expired | grep -v nobody | cut -d: -f3)"
-exp="$(chage -l $AKUN | grep "Account expires" | awk -F": " '{print $2}')"
+exp="$(format_ssh_exp "$AKUN")"
 status="$(passwd -S $AKUN | awk '{print $2}' )"
 if [[ $ID -ge 1000 ]]; then
 if [[ "$status" = "L" ]]; then
@@ -102,10 +116,25 @@ echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━�
 echo ""
 read -p "Username SSH to Delete : " Pengguna
 
-if getent passwd $Pengguna > /dev/null 2>&1; then
-        userdel $Pengguna > /dev/null 2>&1
-        sed -i "/^$Pengguna ssh /d" /etc/expired-users.db 2>/dev/null
-        echo -e "User $Pengguna was removed."
+if [[ -z "$Pengguna" ]]; then
+        echo -e "${EROR} Username tidak boleh kosong."
+elif getent passwd "$Pengguna" > /dev/null 2>&1; then
+        target_uid=$(id -u "$Pengguna" 2>/dev/null || echo 0)
+        if [[ "$target_uid" -lt 1000 || "$Pengguna" == "nobody" ]]; then
+                echo -e "${EROR} Refusing to delete system user $Pengguna."
+        else
+                loginctl terminate-user "$Pengguna" >/dev/null 2>&1 || true
+                for _pid in $(ps -u "$Pengguna" -o pid= 2>/dev/null); do kill -9 "$_pid" >/dev/null 2>&1 || true; done
+                sleep 0.3
+                userdel -f "$Pengguna" > /dev/null 2>&1
+                if ! getent passwd "$Pengguna" > /dev/null 2>&1; then
+                        sed -i "/^$Pengguna ssh /d" /etc/expired-users.db 2>/dev/null || true
+                        sed -i "/^$Pengguna /d" /etc/ssh/limit-user.conf 2>/dev/null || true
+                        echo -e "User $Pengguna was removed."
+                else
+                        echo -e "${EROR} Gagal menghapus user $Pengguna (masih ada di /etc/passwd)."
+                fi
+        fi
 else
         echo -e "Failure: User $Pengguna Not Exist."
 fi
@@ -127,7 +156,8 @@ clear && printf '\033[3J'
                for((i=1; i<=$totalaccounts; i++ ))
                do
                tuserval=`head -n $i /tmp/expirelist.txt | tail -n 1`
-               username=`echo $tuserval | cut -f1 -d:`
+               raw_username=`echo $tuserval | cut -f1 -d:`
+               username="$raw_username"
                userexp=`echo $tuserval | cut -f2 -d:`
                userexpireinseconds=$(( $userexp * 86400 ))
                tglexp=`date -d @$userexpireinseconds`             
@@ -149,8 +179,14 @@ clear && printf '\033[3J'
                else
                echo "echo "Expired- Username : $username are expired at: $tgl $bulantahun and removed : $hariini "" >> /usr/local/bin/deleteduser
 	           echo "Username $username that are expired at $tgl $bulantahun removed from the VPS $hariini"
-               userdel $username
-               sed -i "/^$username ssh /d" /etc/expired-users.db 2>/dev/null
+               loginctl terminate-user "$raw_username" >/dev/null 2>&1 || true
+               for _pid in $(ps -u "$raw_username" -o pid= 2>/dev/null); do kill -9 "$_pid" >/dev/null 2>&1 || true; done
+               sleep 0.2
+               userdel -f "$raw_username" >/dev/null 2>&1
+               if ! getent passwd "$raw_username" >/dev/null 2>&1; then
+                   sed -i "/^$raw_username ssh /d" /etc/expired-users.db 2>/dev/null || true
+                   sed -i "/^$raw_username /d" /etc/ssh/limit-user.conf 2>/dev/null || true
+               fi
                fi
                done
                echo " "
@@ -312,7 +348,7 @@ while read expired
 do
 AKUN="$(echo $expired | cut -d: -f1)"
 ID="$(echo $expired | grep -v nobody | cut -d: -f3)"
-exp="$(chage -l $AKUN | grep "Account expires" | awk -F": " '{print $2}')"
+exp="$(format_ssh_exp "$AKUN")"
 status="$(passwd -S $AKUN | awk '{print $2}' )"
 if [[ $ID -ge 1000 ]]; then
 if [[ "$status" = "L" ]]; then
@@ -341,7 +377,7 @@ while read expired
 do
 AKUN="$(echo $expired | cut -d: -f1)"
 ID="$(echo $expired | grep -v nobody | cut -d: -f3)"
-exp="$(chage -l $AKUN | grep "Account expires" | awk -F": " '{print $2}')"
+exp="$(format_ssh_exp "$AKUN")"
 status="$(passwd -S $AKUN | awk '{print $2}' )"
 if [[ $ID -ge 1000 ]]; then
 if [[ "$status" = "L" ]]; then
