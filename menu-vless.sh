@@ -76,55 +76,17 @@ clear && printf '\033[3J'
 
 function cekws() {
 clear && printf '\033[3J'
-echo -n > /tmp/other.txt
-data=( `cat /etc/xray/config.json | grep '#vls' | cut -d ' ' -f 2 | sort | uniq`);
-echo "-------------------------------";
-echo "-----=[ XRAY User Login ]=-----";
-echo "-------------------------------";
-for akun in "${data[@]}"
-do
-if [[ -z "$akun" ]]; then
-akun="tidakada"
-fi
-echo -n > /tmp/ipxray.txt
-data2=( `cat /var/log/xray/access.log | tail -n 500 | cut -d " " -f 3 | sed 's/tcp://g' | cut -d ":" -f 1 | sort | uniq`);
-for ip in "${data2[@]}"
-do
-jum=$(cat /var/log/xray/access.log | grep -w "$akun" | tail -n 500 | cut -d " " -f 3 | sed 's/tcp://g' | cut -d ":" -f 1 | grep -w "$ip" | sort | uniq)
-if [[ "$jum" = "$ip" ]]; then
-echo "$jum" >> /tmp/ipxray.txt
-else
-echo "$ip" >> /tmp/other.txt
-fi
-jum2=$(cat /tmp/ipxray.txt)
-sed -i "/$jum2/d" /tmp/other.txt > /dev/null 2>&1
-done
-jum=$(cat /tmp/ipxray.txt)
-if [[ -z "$jum" ]]; then
-echo > /dev/null
-else
-jum2=$(cat /tmp/ipxray.txt | nl)
-lastlogin=$(cat /var/log/xray/access.log | grep -w "$akun" | tail -n 500 | cut -d " " -f 2 | tail -1)
-echo -e "user :${GREEN} ${akun} ${NC}
-${RED}Online Jam ${NC}: ${lastlogin} wib";
-echo -e "$jum2";
-echo "-------------------------------"
-fi
-rm -rf /tmp/ipxray.txt
-done
-rm -rf /tmp/other.txt
-
+xray_check_user_logins vless
 echo ""
 read -n 1 -s -r -p "Press any key to back on menu"
 menu
 }
 function detailws() {
 clear && printf '\033[3J'
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-echo -e "\\E[0;41;36m        Detail Vless Account      \E[0m"
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-echo ""
-grep -E "^#vlsg " "/etc/xray/config.json" | cut -d ' ' -f 2-3 | nl -w2 -s '. ' | sort | uniq
+echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
+echo -e "\\E[0;41;36m           DETAIL VLESS ACCOUNT           \E[0m"
+echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
+xray_list_accounts_table vless
 echo ""
 read -rp "Input Username : " user
 if [ -z "$user" ]; then
@@ -150,7 +112,7 @@ if xray_account_detail_lookup vless "$user"; then
     echo -e "Remarks : ${user}"
     echo -e "Domain : ${domain}"
     echo -e "Status : ${DETAIL_STATE}"
-    echo -e "Expired On : ${DETAIL_EXP}"
+    echo -e "Expired On : ${DETAIL_EXP_DISPLAY}"
     echo -e "Limit Bandwidth : ${DETAIL_QUOTA} GB"
     echo -e "IP Limit : ${DETAIL_IP_LIMIT}"
     echo -e "Path : ${VLESS_WS_PATH}"
@@ -212,12 +174,20 @@ NUMBER_OF_CLIENTS=$(grep -c -E "^#vlsg " "/etc/xray/config.json")
             exp=$(grep "^$user " "/etc/xray/limit/vless" | awk '{print $3}')
         fi
     fi
-    now=$(date +%Y-%m-%d)
-    d1=$(date -d "$exp" +%s)
-    d2=$(date -d "$now" +%s)
-    exp2=$(( (d1 - d2) / 86400 ))
-    exp3=$(($exp2 + $masaaktif))
-    exp4=`date -d "$exp3 days" +"%Y-%m-%d"`
+    now_ts=$(date +%s)
+    cur_ts=$(awk -v u="$user" '$1==u && $2=="vless" {val=$3} END{print val}' /etc/expired-users.db 2>/dev/null)
+    if ! [[ "$cur_ts" =~ ^[0-9]+$ ]]; then
+        cur_ts=$(date -d "$exp" +%s 2>/dev/null || echo "$now_ts")
+    fi
+    if [[ "$cur_ts" -lt "$now_ts" ]]; then
+        base_ts="$now_ts"
+    else
+        base_ts="$cur_ts"
+    fi
+    new_exp_ts=$((base_ts + masaaktif * 86400))
+    exp4=$(date -d "@$new_exp_ts" +"%Y-%m-%d")
+    sed -i "/^$user vless /d" /etc/expired-users.db 2>/dev/null || true
+    echo "$user vless $new_exp_ts" >> /etc/expired-users.db
     sed -i "/#vlsg $user/c\#vlsg $user $exp4" /etc/xray/config.json
     sed -i "/#vls $user/c\#vls $user $exp4" /etc/xray/config.json
     limit_dir="/etc/xray/limit"
