@@ -232,75 +232,165 @@ clear && printf '\033[3J'
 echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
 echo -e "\E[0;41;36m          User SSH Login           \E[0m"
 echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-echo "Username   |  IP Address";
+printf "%-15s | %s\n" "Username" "IP Address"
 echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
 
-# --- Logic: AuthLog Port Map + WS Log Port Map + Netstat ---
-WS_LOG_FILE="/var/log/ws-stunnel.log"
+# --- Logic: Inbound SSH/Dropbear Sockets + Process Owner + WS Real-IP Map ---
+local ws_log_file="${WS_LOG_FILE:-/var/log/ws-stunnel.log}"
+local dropbear_journal_lines="${DROPBEAR_JOURNAL_LINES:-5000}"
 
-# 1. Build WS Map (Local Port -> Real IP)
-declare -A PORT_TO_REAL_IP
-if [ -f "$WS_LOG_FILE" ]; then
+    _cek_norm_ip() {
+        local ip="$1"
+        ip="${ip#[}"
+        ip="${ip%]}"
+        ip="${ip#::ffff:}"
+        echo "$ip"
+    }
+
+    _cek_is_loopback() {
+        local ip="$1"
+        [[ "$ip" == "127.0.0.1" || "$ip" == "::1" || "$ip" == "::ffff:127.0.0.1" ]]
+    }
+
+# 1. Build WS Map (Local Port -> Real IP, handling CONNECT & DISCONNECT)
+local -A PORT_TO_REAL_IP=()
+if [ -f "$ws_log_file" ]; then
     while IFS="|" read -r ts action port ip; do
-        if [ "$action" == "CONNECT" ]; then
-            PORT_TO_REAL_IP[$port]="$ip"
-        # elif [ "$action" == "DISCONNECT" ]; then
-        #    unset PORT_TO_REAL_IP[$port]
+        [ -n "$port" ] || continue
+        if [ "$action" == "CONNECT" ] && [ -n "$ip" ]; then
+            PORT_TO_REAL_IP["$port"]=$(_cek_norm_ip "$ip")
+        elif [ "$action" == "DISCONNECT" ]; then
+            unset 'PORT_TO_REAL_IP[$port]'
         fi
-    done < "$WS_LOG_FILE"
+    done < "$ws_log_file"
 fi
 
-# 2. Build Auth Map (Local Port -> Username) from Journalctl
-declare -A PORT_TO_USER
-RAW_LOGS=$(journalctl -u dropbear -u ssh -n 2000 --no-pager)
-
-# Parse Dropbear
-while read -r line; do
-    if [[ "$line" =~ for\ \'([a-zA-Z0-9._-]+)\'\ from\ [0-9.]+:([0-9]+) ]]; then
-        PORT_TO_USER[${BASH_REMATCH[2]}]="${BASH_REMATCH[1]}"
+# 2. Collect Listening SSH / Dropbear Ports & Process Owners
+local -A SSHD_PORTS=()
+local -A DROPBEAR_PORTS=()
+while read -r state _ _ local_addr _ proc_info; do
+    [ "$state" == "LISTEN" ] || continue
+    local lport="${local_addr##*:}"
+    [[ "$lport" =~ ^[0-9]+$ ]] || continue
+    if [[ "$proc_info" == *'"sshd"'* ]]; then
+        SSHD_PORTS["$lport"]=1
     fi
-done <<< "$RAW_LOGS"
-
-# Parse OpenSSH
-while read -r line; do
-    if [[ "$line" =~ for\ ([a-zA-Z0-9._-]+)\ from\ [0-9.]+\ port\ ([0-9]+) ]]; then
-        PORT_TO_USER[${BASH_REMATCH[2]}]="${BASH_REMATCH[1]}"
+    if [[ "$proc_info" == *'"dropbear"'* ]]; then
+        DROPBEAR_PORTS["$lport"]=1
     fi
-done <<< "$RAW_LOGS"
+done < <(ss -H -tlnp 2>/dev/null)
 
-# 3. Scan Netstat ESTABLISHED
-if ! command -v netstat &> /dev/null; then
-    apt-get install net-tools -y > /dev/null 2>&1
+if [ ${#SSHD_PORTS[@]} -eq 0 ]; then
+    for p in 22 2253 40000; do SSHD_PORTS["$p"]=1; done
+fi
+if [ ${#DROPBEAR_PORTS[@]} -eq 0 ]; then
+    for p in 109 143 58080; do DROPBEAR_PORTS["$p"]=1; done
 fi
 
-netstat -tnp 2>/dev/null | grep 'ESTABLISHED' | grep -E 'sshd|dropbear' | while read -r line; do
-    foreign_addr=$(echo "$line" | awk '{print $5}')
-    ip=$(echo "$foreign_addr" | cut -d: -f1)
-    port=$(echo "$foreign_addr" | cut -d: -f2)
+local -A PS_USER=()
+local -A PS_ARGS=()
+local -A PRIV_TO_CHILD=()
+while read -r pid ppid owner args; do
+    [[ "$pid" =~ ^[0-9]+$ ]] || continue
+    PS_USER["$pid"]="$owner"
+    PS_ARGS["$pid"]="$args"
+    if [[ "$owner" != "root" && "$owner" != "sshd" && "$args" == sshd:* ]]; then
+        PRIV_TO_CHILD["$ppid"]="$pid"
+    fi
+done < <(ps -eo pid=,ppid=,user:64=,args= 2>/dev/null)
 
-    user=""
-    real_ip="$ip"
-
-    if [[ "$ip" == "127.0.0.1" || "$ip" == "localhost" ]]; then
-        # Local Connection (Tunnel)
-        user="${PORT_TO_USER[$port]}"
-
-        mapped_ip="${PORT_TO_REAL_IP[$port]}"
-        if [ -n "$mapped_ip" ]; then
-            real_ip="$mapped_ip"
+local dropbear_loaded=0
+local -A DROPBEAR_KEY_TO_USER=()
+    _cek_load_dropbear() {
+        [ "$dropbear_loaded" -eq 1 ] && return
+        dropbear_loaded=1
+        local raw_db=""
+        if command -v journalctl >/dev/null 2>&1; then
+            raw_db=$(journalctl -u dropbear -n "$dropbear_journal_lines" --no-pager 2>/dev/null || true)
+        elif [ -f /var/log/auth.log ]; then
+            raw_db=$(grep 'dropbear' /var/log/auth.log 2>/dev/null | tail -n "$dropbear_journal_lines" || true)
         fi
+        while IFS= read -r line; do
+            if [[ "$line" =~ auth\ succeeded\ for\ \'([a-zA-Z0-9._-]+)\'\ from\ ([0-9a-fA-F.:]+):([0-9]+) ]]; then
+                local du="${BASH_REMATCH[1]}"
+                local dsip=$(_cek_norm_ip "${BASH_REMATCH[2]}")
+                local dsport="${BASH_REMATCH[3]}"
+                DROPBEAR_KEY_TO_USER["${dsip}:${dsport}"]="$du"
+            fi
+        done <<< "$raw_db"
+    }
+
+# 3. Inspect Only Inbound Established SSH / Dropbear Sockets
+local -A SEEN_SOCKS=()
+local -a LOGIN_ENTRIES=()
+while read -r state _ _ local_addr remote_addr proc_info; do
+    [ "$state" == "ESTAB" ] || continue
+    local local_port="${local_addr##*:}"
+    local remote_port="${remote_addr##*:}"
+    local remote_ip=$(_cek_norm_ip "${remote_addr%:*}")
+
+    local is_sshd=0
+    local is_dropbear=0
+    if [[ -n "${SSHD_PORTS[$local_port]:-}" && "$proc_info" == *'"sshd"'* ]]; then
+        is_sshd=1
+    elif [[ -n "${DROPBEAR_PORTS[$local_port]:-}" && "$proc_info" == *'"dropbear"'* ]]; then
+        is_dropbear=1
     else
-        # Direct Connection
-        user="${PORT_TO_USER[$port]}"
+        continue
     fi
 
-    if [[ -n "$user" && "$user" != "root" ]]; then
-        echo "$user|$real_ip"
+    local sock_key="${local_addr}|${remote_addr}"
+    [ -z "${SEEN_SOCKS[$sock_key]:-}" ] || continue
+    SEEN_SOCKS["$sock_key"]=1
+
+    local pids
+    pids=$(grep -oE 'pid=[0-9]+' <<< "$proc_info" | cut -d= -f2)
+    [ -n "$pids" ] || continue
+
+    local user=""
+    if [ "$is_sshd" -eq 1 ]; then
+        for p in $pids; do
+            local owner="${PS_USER[$p]:-}"
+            if [[ -n "$owner" && "$owner" != "root" && "$owner" != "sshd" ]]; then
+                user="$owner"
+                break
+            fi
+        done
+        if [ -z "$user" ]; then
+            for p in $pids; do
+                local child="${PRIV_TO_CHILD[$p]:-}"
+                if [ -n "$child" ]; then
+                    user="${PS_USER[$child]:-}"
+                    break
+                fi
+            done
+        fi
+    elif [ "$is_dropbear" -eq 1 ]; then
+        _cek_load_dropbear
+        user="${DROPBEAR_KEY_TO_USER[${remote_ip}:${remote_port}]:-}"
     fi
 
-done | sort -u | while IFS="|" read -r user ip; do
-    printf "%-10s | %s\n" "$user" "$ip"
-done
+    [[ -n "$user" && "$user" != "root" && "$user" != "nobody" ]] || continue
+    local uid
+    uid=$(id -u "$user" 2>/dev/null || echo 0)
+    [[ "$uid" =~ ^[0-9]+$ ]] && [ "$uid" -ge 1000 ] || continue
+
+    local real_ip="$remote_ip"
+    if _cek_is_loopback "$remote_ip"; then
+        local mapped_ip="${PORT_TO_REAL_IP[$remote_port]:-}"
+        [ -n "$mapped_ip" ] && real_ip="$mapped_ip"
+    fi
+
+    LOGIN_ENTRIES+=("${user}|${real_ip}")
+done < <(ss -H -tnp 2>/dev/null)
+
+if [ ${#LOGIN_ENTRIES[@]} -gt 0 ]; then
+    printf '%s\n' "${LOGIN_ENTRIES[@]}" | sort -u | while IFS="|" read -r user ip; do
+        printf "%-15s | %s\n" "$user" "$ip"
+    done
+else
+    echo " No active SSH user login"
+fi
 
 echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
 

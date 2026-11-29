@@ -172,4 +172,52 @@ grep -q 'ClientAliveInterval 20' "$REPO_ROOT/ssh-vpn.sh"
 grep -q 'ClientAliveCountMax 3' "$REPO_ROOT/ssh-vpn.sh"
 ! grep -q '/etc/cron.d/tendan\b' "$REPO_ROOT/menu-ssh.sh"
 
+# --- Scenario 7: menu-ssh cek() reads sshd process owners directly + resolves WS IPs ---
+cat > "$TMP/ws-stunnel.log" <<'EOF'
+2026-11-29|CONNECT|43099|114.10.20.30
+2026-11-29|DISCONNECT|43099|114.10.20.30
+2026-11-29|CONNECT|44010|182.1.2.3
+EOF
+
+cat > "$TMP/bin/ss" <<'EOF'
+#!/bin/bash
+if [[ "$*" == *"-tlnp"* ]]; then
+    cat <<'LEOF'
+LISTEN 0 128 0.0.0.0:22 0.0.0.0:* users:(("sshd",pid=100,fd=5))
+LISTEN 0 1000 0.0.0.0:143 0.0.0.0:* users:(("dropbear",pid=200,fd=3))
+LEOF
+    exit 0
+fi
+cat <<'EEOF'
+ESTAB 0 0 127.0.0.1:22 127.0.0.1:43099 users:(("sshd",pid=3002,fd=4),("sshd",pid=3001,fd=4))
+ESTAB 0 0 127.0.0.1:22 127.0.0.1:44010 users:(("sshd",pid=3004,fd=4),("sshd",pid=3003,fd=4))
+ESTAB 0 0 127.0.0.1:143 127.0.0.1:41001 users:(("dropbear",pid=500,fd=4))
+ESTAB 0 0 103.150.61.67:22 1.2.3.4:55555 users:(("sshd",pid=3006,fd=4))
+ESTAB 0 0 103.150.61.67:50824 71.18.251.19:443 users:(("sshd",pid=3002,fd=52))
+EEOF
+EOF
+
+cat > "$TMP/bin/ps" <<'EOF'
+#!/bin/bash
+cat <<'PEOF'
+ 3001   100 root     sshd: slowuser [priv]
+ 3002  3001 slowuser sshd: slowuser
+ 3003   100 root     sshd: wsuser [priv]
+ 3004  3003 wsuser   sshd: wsuser
+ 3005   100 root     sshd: root [priv]
+ 3006  3005 root     sshd: root
+PEOF
+EOF
+chmod +x "$TMP/bin/ss" "$TMP/bin/ps"
+
+cek_script="$TMP/run_cek.sh"
+awk '/^function cek\(\)/,/^}/' "$REPO_ROOT/menu-ssh.sh" > "$cek_script"
+sed -i 's/^menu$/true/' "$cek_script"
+sed -i 's/^read -n 1.*$/true/' "$cek_script"
+cek_out=$(PATH="$TMP/bin:$PATH" bash -c "source '$cek_script'; cek")
+grep -qE '^slowuser[[:space:]]+\| 127\.0\.0\.1$' <<< "$cek_out" || { echo "FAIL: slowuser missing in cek()"; echo "$cek_out"; exit 1; }
+grep -qE '^wsuser[[:space:]]+\| 182\.1\.2\.3$' <<< "$cek_out" || { echo "FAIL: wsuser real IP missing in cek()"; echo "$cek_out"; exit 1; }
+grep -qE '^dropuser[[:space:]]+\| 127\.0\.0\.1$' <<< "$cek_out" || { echo "FAIL: dropuser missing in cek()"; echo "$cek_out"; exit 1; }
+! grep -qE '^root[[:space:]]+\|' <<< "$cek_out" || { echo "FAIL: root should not appear in cek()"; echo "$cek_out"; exit 1; }
+
 echo "PASS: tendang accurate multi-login detection, grace period, lock, kill, and auto-unlock"
