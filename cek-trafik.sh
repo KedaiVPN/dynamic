@@ -51,46 +51,49 @@ export Script_Mode="Stable"
 export Auther=".geovpn"
 
 # // Root Checking
-if [ "${EUID}" -ne 0 ]; then
+if [ -z "${XRAY_LIMIT_DIR:-}" ] && [ "${EUID}" -ne 0 ]; then
 		echo -e "${EROR} Please Run This Script As Root User !"
 		exit 1
 fi
 
 # // License Checking
-if [ -f /usr/local/bin/cek-lisensi ]; then
+if [ -z "${XRAY_LIMIT_DIR:-}" ] && [ -f /usr/local/bin/cek-lisensi ]; then
     /usr/local/bin/cek-lisensi --check-only || exit 1
 fi
 
 
 # // Exporting IP Address
-export IP=$( curl -s https://ipinfo.io/ip/ )
-
-# // Exporting Network Interface
-export NETWORK_IFACE="$(ip route show to default | awk '{print $5}')"
-
-# // Validate Result ( 1 )
-touch
+if [ -z "${XRAY_LIMIT_DIR:-}" ]; then
+    export IP=$( curl -s https://ipinfo.io/ip/ )
+    export NETWORK_IFACE="$(ip route show to default | awk '{print $5}')"
+fi
 
 clear && printf '\033[3J'
-_APISERVER=127.0.0.1:10085
-_Xray="$(command -v xray)"
+_APISERVER="${XRAY_APISERVER:-127.0.0.1:10085}"
+_Xray="${XRAY_BIN:-$(command -v xray)}"
 if [[ -z "$_Xray" ]]; then
   _Xray=/usr/local/bin/xray
 fi
 
-limit_dir="/etc/xray/limit"
+limit_dir="${XRAY_LIMIT_DIR:-/etc/xray/limit}"
 vmess_file="${limit_dir}/vmess"
 vless_file="${limit_dir}/vless"
 trojan_file="${limit_dir}/trojan"
 lock_vmess="${limit_dir}/lock-vmess"
 lock_vless="${limit_dir}/lock-vless"
 lock_trojan="${limit_dir}/lock-trojan"
+iplock_vmess="${limit_dir}/iplock-vmess"
+iplock_vless="${limit_dir}/iplock-vless"
+iplock_trojan="${limit_dir}/iplock-trojan"
 usage_vmess="${limit_dir}/usage-vmess"
 usage_vless="${limit_dir}/usage-vless"
 usage_trojan="${limit_dir}/usage-trojan"
 
 mkdir -p "$limit_dir"
-touch "$vmess_file" "$vless_file" "$trojan_file" "$lock_vmess" "$lock_vless" "$lock_trojan" "$usage_vmess" "$usage_vless" "$usage_trojan"
+touch "$vmess_file" "$vless_file" "$trojan_file" \
+  "$lock_vmess" "$lock_vless" "$lock_trojan" \
+  "$iplock_vmess" "$iplock_vless" "$iplock_trojan" \
+  "$usage_vmess" "$usage_vless" "$usage_trojan"
 
 format_bytes() {
   local bytes="$1"
@@ -157,7 +160,7 @@ print_header() {
   echo -e "${BIRed} ╔══════════════════════════════════════════════════════════╗${NC}"
   printf "${BIRed} ║%*s${BIWhite}${UWhite}%s${NC}%*s${BIRed}║${NC}\n" "$pad_left" "" "$inner_title" "$pad_right" ""
   echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}"
-  printf "${BIRed} ║  ${BIYellow}%-20s %-10s %-10s %-12s ${BIRed}║${NC}\n" "USER" "USED(GB)" "LIMIT(GB)" "STATUS"
+  printf "${BIRed} ║  ${BIYellow}%-20s %-9s %-9s %-14s ${BIRed}║${NC}\n" "USER" "USED(GB)" "LIMIT(GB)" "STATUS"
   echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}"
 }
 
@@ -165,7 +168,8 @@ print_protocol() {
   local proto="$1"
   local file="$2"
   local lock_file="$3"
-  local usage_file="$4"
+  local iplock_file="$4"
+  local usage_file="$5"
   local has_data=0
 
   while read -r user uuid exp limit_gb reset_bytes; do
@@ -189,13 +193,28 @@ print_protocol() {
     fi
     used_display="$(format_bytes "$used_bytes")"
     limit_display="${limit_gb}GB"
+    local is_quota_locked=0
+    local is_ip_locked=0
+    if [[ -f "$lock_file" ]] && awk -v u="$user" '$1 == u {found=1; exit} END{exit !found}' "$lock_file" 2>/dev/null; then
+      is_quota_locked=1
+    fi
+    if [[ -f "$iplock_file" ]] && awk -v u="$user" '$1 == u {found=1; exit} END{exit !found}' "$iplock_file" 2>/dev/null; then
+      is_ip_locked=1
+    fi
+
     status="UNLOCKED"
     status_color="${BIGreen}"
-    if grep -q -E "^${user} " "$lock_file"; then
-      status="LOCKED"
+    if [[ "$is_quota_locked" -eq 1 && "$is_ip_locked" -eq 1 ]]; then
+      status="LOCKED (Q+IP)"
+      status_color="${BIRed}"
+    elif [[ "$is_quota_locked" -eq 1 ]]; then
+      status="LOCKED (Quota)"
+      status_color="${BIRed}"
+    elif [[ "$is_ip_locked" -eq 1 ]]; then
+      status="LOCKED (IP)"
       status_color="${BIRed}"
     fi
-    printf "${BIRed} ║  ${BIWhite}%-20s ${BICyan}%-10s ${BIYellow}%-10s ${status_color}%-12s ${BIRed}║${NC}\n" "$user" "$used_display" "$limit_display" "$status"
+    printf "${BIRed} ║  ${BIWhite}%-20s ${BICyan}%-9s ${BIYellow}%-9s ${status_color}%-14s ${BIRed}║${NC}\n" "$user" "$used_display" "$limit_display" "$status"
   done < "$file"
 
   if [[ "$has_data" -eq 0 ]]; then
@@ -210,10 +229,10 @@ if [[ ! -x "$_Xray" ]]; then
 fi
 
 print_header "VMESS USERS"
-print_protocol "vmess" "$vmess_file" "$lock_vmess" "$usage_vmess"
+print_protocol "vmess" "$vmess_file" "$lock_vmess" "$iplock_vmess" "$usage_vmess"
 echo ""
 print_header "VLESS USERS"
-print_protocol "vless" "$vless_file" "$lock_vless" "$usage_vless"
+print_protocol "vless" "$vless_file" "$lock_vless" "$iplock_vless" "$usage_vless"
 echo ""
 print_header "TROJAN USERS"
-print_protocol "trojan" "$trojan_file" "$lock_trojan" "$usage_trojan"
+print_protocol "trojan" "$trojan_file" "$lock_trojan" "$iplock_trojan" "$usage_trojan"
