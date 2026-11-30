@@ -84,6 +84,11 @@ fi
 
 declare -A JUST_UNLOCKED
 
+STATUS_NOTIF_LIB="${STATUS_NOTIF_LIB:-/usr/lib/status-notif.sh}"
+if [ -f "$STATUS_NOTIF_LIB" ]; then
+    . "$STATUS_NOTIF_LIB"
+fi
+
 # --- Phase 0: Unlock any accounts whose lock duration has expired (runs every minute via cron) ---
 if [ -d "$RUN_LOCK_DIR" ]; then
     for unlock_file in "$RUN_LOCK_DIR"/*.unlock; do
@@ -91,10 +96,15 @@ if [ -d "$RUN_LOCK_DIR" ]; then
         locked_user=$(basename "$unlock_file" .unlock)
         unlock_at=$(awk 'NF{print $1; exit}' "$unlock_file" 2>/dev/null)
         if [[ "$unlock_at" =~ ^[0-9]+$ ]] && [ "$now_epoch" -ge "$unlock_at" ]; then
-            usermod -U "$locked_user" >/dev/null 2>&1 || true
-            rm -f "$unlock_file" "/tmp/lock-$locked_user" "$RUN_LOCK_DIR/$locked_user.warn"
-            JUST_UNLOCKED["$locked_user"]=1
-            echo "$(format_ts "$now_epoch") - $locked_user - UNLOCKED (autolock expired)" >> "$LOG_FILE"
+            if rm "$unlock_file" 2>/dev/null; then
+                usermod -U "$locked_user" >/dev/null 2>&1 || true
+                rm -f "/tmp/lock-$locked_user" "$RUN_LOCK_DIR/$locked_user.warn"
+                JUST_UNLOCKED["$locked_user"]=1
+                echo "$(format_ts "$now_epoch") - $locked_user - UNLOCKED (autolock expired)" >> "$LOG_FILE"
+                if declare -F send_account_status_notif >/dev/null 2>&1; then
+                    send_account_status_notif "ssh" "$locked_user" "unlocked" "autolock_expired" "{}"
+                fi
+            fi
         fi
     done
 fi
@@ -383,9 +393,23 @@ for user in "${!USER_MATURE_COUNT[@]}"; do
                 kill -9 $pids_to_kill >/dev/null 2>&1 || true
             fi
 
+            if declare -F send_account_status_notif >/dev/null 2>&1; then
+                send_account_status_notif "ssh" "$user" "locked" "multi_ip" "{\"ip_count\":${count},\"ip_limit\":${limit},\"duration_min\":${duration},\"ips\":\"${ips_str}\"}"
+            fi
+
             # Schedule Unlock (skipped in deterministic NOW_EPOCH test mode)
             if [ -z "$NOW_EPOCH" ]; then
-                (sleep $((duration * 60)) && usermod -U "$user" >/dev/null 2>&1 && rm -f "$lock_file" "$unlock_file" "$warn_file" && echo "$(date '+%Y-%m-%d %H:%M:%S') - $user - UNLOCKED (autolock expired)" >> "$LOG_FILE" 2>/dev/null || true) >/dev/null 2>&1 &
+                (
+                    sleep $((duration * 60))
+                    if rm "$unlock_file" 2>/dev/null; then
+                        usermod -U "$user" >/dev/null 2>&1 || true
+                        rm -f "$lock_file" "$warn_file"
+                        echo "$(date '+%Y-%m-%d %H:%M:%S') - $user - UNLOCKED (autolock expired)" >> "$LOG_FILE" 2>/dev/null || true
+                        if declare -F send_account_status_notif >/dev/null 2>&1; then
+                            send_account_status_notif "ssh" "$user" "unlocked" "autolock_expired" "{}"
+                        fi
+                    fi
+                ) >/dev/null 2>&1 &
             fi
         else
             # Strike 1: Record warning only, let user stay connected until next 5m check

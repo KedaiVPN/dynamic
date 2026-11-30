@@ -21,6 +21,10 @@ NC='\e[0m'
 
 . /usr/lib/xray-paths.sh
 . /usr/lib/xray-account-detail.sh
+STATUS_NOTIF_LIB="${STATUS_NOTIF_LIB:-/usr/lib/status-notif.sh}"
+if [ -f "$STATUS_NOTIF_LIB" ]; then
+    . "$STATUS_NOTIF_LIB"
+fi
 green() { echo -e "\\033[32;1m${*}\\033[0m"; }
 red() { echo -e "\\033[31;1m${*}\\033[0m"; }
 
@@ -229,10 +233,16 @@ NUMBER_OF_CLIENTS=$(grep -c -E "^#vmsg " "/etc/xray/config.json")
 
         # Remove from lock
         sed -i "/^$user /d" "$lock_file"
+        if declare -F send_account_status_notif >/dev/null 2>&1; then
+            send_account_status_notif "vmess" "$user" "unlocked" "renewed" "{\"previous_lock\":\"quota\",\"new_quota_gb\":${quota}}"
+        fi
     elif grep -q "^$user " "$iplock_file"; then
         uuid=$(grep "^$user " "$iplock_file" | awk '{print $2}')
         sed -i "/^$user /d" "$iplock_file" "$lastunlock_file" "${limit_dir}/warn-vmess" 2>/dev/null || true
         echo "$(date '+%Y-%m-%d %H:%M:%S') vmess $user unlocked (renewed)" >> /root/log-xray-iplock.txt
+        if declare -F send_account_status_notif >/dev/null 2>&1; then
+            send_account_status_notif "vmess" "$user" "unlocked" "renewed" "{\"previous_lock\":\"multi_ip\",\"new_quota_gb\":${quota}}"
+        fi
         sed -i '/#vmess$/a\#vms '"$user $exp4"'\
 },{"id": "'""$uuid""'","alterId": '"0"',"email": "'""$user""'"' /etc/xray/config.json
         sed -i '/#vmessworry$/a\### '"$user $exp4"'\
@@ -394,6 +404,9 @@ IFS='|' read -r kind user uuid exp <<< "${locked_rows[$((CLIENT_NUMBER - 1))]}"
 if [[ "$kind" == "ip" ]]; then
   sed -i "/^$user /d" "$iplock_file" "$lastunlock_file" "${limit_dir}/warn-vmess" 2>/dev/null || true
   echo "$(date '+%Y-%m-%d %H:%M:%S') vmess $user unlocked (manual)" >> /root/log-xray-iplock.txt
+  if declare -F send_account_status_notif >/dev/null 2>&1; then
+    send_account_status_notif "vmess" "$user" "unlocked" "manual" "{\"previous_lock\":\"multi_ip\"}"
+  fi
   sed -i '/#vmess$/a\#vms '"$user $exp"'\
 },{"id": "'""$uuid""'","alterId": '"0"',"email": "'""$user""'"' /etc/xray/config.json
   sed -i '/#vmessworry$/a\### '"$user $exp"'\
@@ -433,6 +446,9 @@ reset_bytes=$((reset_bytes + down_bytes))
 sed -i "/^$user /d" "$lock_file"
 sed -i "/^$user /d" "$limit_file"
 echo "$user $uuid $exp $quota $reset_bytes" >> "$limit_file"
+if declare -F send_account_status_notif >/dev/null 2>&1; then
+  send_account_status_notif "vmess" "$user" "unlocked" "manual" "{\"previous_lock\":\"quota\",\"new_quota_gb\":${quota}}"
+fi
 sed -i '/#vmess$/a\#vms '"$user $exp"'\
 },{"id": "'""$uuid""'","alterId": '"0"',"email": "'""$user""'"' /etc/xray/config.json
 sed -i '/#vmessworry$/a\### '"$user $exp"'\

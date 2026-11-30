@@ -28,6 +28,12 @@ fi
 
 [[ -f "$XRAY_CONFIG" ]] || exit 0
 
+STATUS_NOTIF_LIB="${STATUS_NOTIF_LIB:-/usr/lib/status-notif.sh}"
+if [[ -f "$STATUS_NOTIF_LIB" ]]; then
+    # shellcheck disable=SC1090
+    . "$STATUS_NOTIF_LIB"
+fi
+
 mkdir -p "$XRAY_LIMIT_DIR"
 mkdir -p "$(dirname "$XRAY_IPLOCK_RUN_LOCK")" "$(dirname "$XRAY_IPLOCK_LASTSCAN_FILE")" "$(dirname "$XRAY_IPLOCK_LOG")"
 touch "$XRAY_IPLOCK_LOG"
@@ -158,6 +164,9 @@ for proto in vmess vless trojan; do
             sed -i "/^${user} /d" "$warn_file"
             JUST_UNLOCKED_CSV="${JUST_UNLOCKED_CSV:+${JUST_UNLOCKED_CSV},}${proto}:${user}"
             echo "${NOW_FMT} ${proto} ${user} unlocked (ip-autolock expired)" >> "$XRAY_IPLOCK_LOG"
+            if declare -F send_account_status_notif >/dev/null 2>&1; then
+                send_account_status_notif "$proto" "$user" "unlocked" "autolock_expired" "{}"
+            fi
             NEED_RESTART=1
         else
             echo "$user $uuid $exp $unlock_epoch" >> "$tmp_iplock"
@@ -397,6 +406,9 @@ PY
                     unlock_epoch=$((NOW_EPOCH + LOCK_SEC))
                     echo "$user $uuid $exp $unlock_epoch" >> "$iplock_file"
                     echo "${NOW_FMT} ${proto} ${user} locked ${DURATION_MIN}m (ip ${ip_count}/${ip_limit}: ${ips_csv})" >> "$XRAY_IPLOCK_LOG"
+                    if declare -F send_account_status_notif >/dev/null 2>&1; then
+                        send_account_status_notif "$proto" "$user" "locked" "multi_ip" "{\"ip_count\":${ip_count},\"ip_limit\":${ip_limit},\"duration_min\":${DURATION_MIN},\"ips\":\"${ips_csv}\"}"
+                    fi
                     NEED_RESTART=1
                     ;;
             esac

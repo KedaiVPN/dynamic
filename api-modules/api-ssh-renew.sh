@@ -7,6 +7,11 @@ add_days=$(echo "$2" | tr -d '\r\n')
 quota="$3"
 iplimit="$4"
 
+STATUS_NOTIF_LIB="${STATUS_NOTIF_LIB:-/usr/lib/status-notif.sh}"
+if [ -f "$STATUS_NOTIF_LIB" ]; then
+    . "$STATUS_NOTIF_LIB"
+fi
+
 if [[ -z "$user" || -z "$add_days" ]]; then
   echo '{"status": "error", "message": "Missing required arguments"}'
   exit 1
@@ -69,8 +74,16 @@ fi
 new_exp_display="$new_exp_date"
 
 # Update System Expiry
+was_locked=$(passwd -S "$user" 2>/dev/null | awk '{print $2}')
 usermod -e "$new_exp_date" "$user" >/dev/null 2>&1
 passwd -u "$user" >/dev/null 2>&1
+if [[ "$was_locked" == "L" ]]; then
+  rm -f "/tmp/lock-$user" "/run/ssh-autokill/$user.unlock" "/run/ssh-autokill/$user.warn" 2>/dev/null || true
+  echo "$(date '+%Y-%m-%d %H:%M:%S') - $user - UNLOCKED (renewed)" >> /root/log-limit.txt 2>/dev/null || true
+  if declare -F send_account_status_notif >/dev/null 2>&1; then
+    send_account_status_notif "ssh" "$user" "unlocked" "renewed" "{\"previous_lock\":\"multi_ip\"}"
+  fi
+fi
 
 # Update Database
 sed -i "/^$user ssh /d" /etc/expired-users.db

@@ -21,6 +21,11 @@ NC='\e[0m'
 green() { echo -e "\\033[32;1m${*}\\033[0m"; }
 red() { echo -e "\\033[31;1m${*}\\033[0m"; }
 
+STATUS_NOTIF_LIB="${STATUS_NOTIF_LIB:-/usr/lib/status-notif.sh}"
+if [ -f "$STATUS_NOTIF_LIB" ]; then
+    . "$STATUS_NOTIF_LIB"
+fi
+
 # // Export Color & Information
 export RED='\033[0;31m'
 export GREEN='\033[0;32m'
@@ -494,8 +499,16 @@ Days_Detailed=$(( $Days * 86400 ))
 Expire_On=$(($Today + $Days_Detailed))
 Expiration=$(date -u --date="1970-01-01 $Expire_On sec GMT" +%Y/%m/%d)
 Expiration_Display=$(date -u --date="1970-01-01 $Expire_On sec GMT" '+%d %b %Y')
+was_locked=$(passwd -S "$User" 2>/dev/null | awk '{print $2}')
 passwd -u $User
 usermod -e  $Expiration $User
+if [[ "$was_locked" == "L" ]]; then
+    rm -f "/tmp/lock-$User" "/run/ssh-autokill/$User.unlock" "/run/ssh-autokill/$User.warn" 2>/dev/null || true
+    echo "$(date '+%Y-%m-%d %H:%M:%S') - $User - UNLOCKED (renewed)" >> /root/log-limit.txt 2>/dev/null || true
+    if declare -F send_account_status_notif >/dev/null 2>&1; then
+        send_account_status_notif "ssh" "$User" "unlocked" "renewed" "{\"previous_lock\":\"multi_ip\"}"
+    fi
+fi
 egrep "^$User" /etc/passwd >/dev/null
 echo -e "$Pass\n$Pass\n"|passwd $User &> /dev/null
 clear && printf '\033[3J'
@@ -651,6 +664,9 @@ if id -u "$Login" >/dev/null 2>&1; then
             mkdir -p /run/ssh-autokill
             rm -f "/tmp/lock-$Login" "/run/ssh-autokill/$Login.unlock" "/run/ssh-autokill/$Login.warn"
             echo "$(date '+%Y-%m-%d %H:%M:%S') - $Login - UNLOCKED (manual)" >> /root/log-limit.txt
+            if declare -F send_account_status_notif >/dev/null 2>&1; then
+                send_account_status_notif "ssh" "$Login" "unlocked" "manual" "{\"previous_lock\":\"multi_ip\"}"
+            fi
             echo -e " ${BIGreen}User $Login telah di-UNLOCK.${NC}"
         else
             echo -e " ${BIYellow}Dibatalkan.${NC}"
@@ -662,6 +678,9 @@ if id -u "$Login" >/dev/null 2>&1; then
             usermod -L "$Login"
             touch "/tmp/lock-$Login"
             pkill -u "$Login"
+            if declare -F send_account_status_notif >/dev/null 2>&1; then
+                send_account_status_notif "ssh" "$Login" "locked" "manual" "{}"
+            fi
             echo -e " ${BIRed}User $Login telah di-LOCK dan sesi diputus.${NC}"
         else
             echo -e " ${BIYellow}Dibatalkan.${NC}"

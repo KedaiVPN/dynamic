@@ -7,6 +7,11 @@ user="$2"
 add_days=$(echo "$3" | tr -d '\r\n')
 new_quota="$4"
 
+STATUS_NOTIF_LIB="${STATUS_NOTIF_LIB:-/usr/lib/status-notif.sh}"
+if [ -f "$STATUS_NOTIF_LIB" ]; then
+    . "$STATUS_NOTIF_LIB"
+fi
+
 if [[ -z "$protocol" || -z "$user" || -z "$add_days" || -z "$new_quota" ]]; then
   echo '{"status": "error", "message": "Missing required arguments"}'
   exit 1
@@ -156,10 +161,16 @@ if [[ -f "$lock_file" ]] && grep -q "^$user " "$lock_file"; then
     esac
 
     sed -i "/^$user /d" "$lock_file"
+    if declare -F send_account_status_notif >/dev/null 2>&1; then
+        send_account_status_notif "$protocol" "$user" "unlocked" "renewed" "{\"previous_lock\":\"quota\",\"new_quota_gb\":${new_quota}}"
+    fi
 elif [[ -f "$iplock_file" ]] && grep -q "^$user " "$iplock_file"; then
     uuid=$(grep "^$user " "$iplock_file" | awk '{print $2}')
     sed -i "/^$user /d" "$iplock_file" "$lastunlock_file" "${limit_dir}/warn-${protocol}" 2>/dev/null || true
     echo "$(date '+%Y-%m-%d %H:%M:%S') $protocol $user unlocked (renewed)" >> /root/log-xray-iplock.txt
+    if declare -F send_account_status_notif >/dev/null 2>&1; then
+        send_account_status_notif "$protocol" "$user" "unlocked" "renewed" "{\"previous_lock\":\"multi_ip\",\"new_quota_gb\":${new_quota}}"
+    fi
     case $protocol in
         vmess)
             sed -i '/#vmess$/a\#vms '"$user $new_exp_date"'\

@@ -97,6 +97,7 @@ files=(
     "api-xray-status.sh"
     "api-bot-manager.sh"
     "api-auth-gen.sh"
+    "api-status-notif.sh"
 )
 
 for file in "${files[@]}"; do

@@ -17,6 +17,10 @@ fi
 limit_dir="/etc/xray/limit"
 # Kept separate from SSH multi-login history (/root/log-limit.txt).
 limit_log="/root/log-xray-limit.txt"
+STATUS_NOTIF_LIB="${STATUS_NOTIF_LIB:-/usr/lib/status-notif.sh}"
+if [[ -f "$STATUS_NOTIF_LIB" ]]; then
+  . "$STATUS_NOTIF_LIB"
+fi
 
 mkdir -p "$limit_dir"
 touch "$limit_dir/vmess" "$limit_dir/vless" "$limit_dir/trojan"
@@ -103,6 +107,9 @@ lock_user() {
   # sed -i "/^${user} /d" "$usage_file"
   echo "$user $uuid $exp $limit_gb $reset_bytes" >> "$lock_file"
   echo "$(date '+%Y-%m-%d %H:%M:%S') ${proto} ${user} locked (limit ${limit_gb} GB)" >> "$limit_log"
+  if declare -F send_account_status_notif >/dev/null 2>&1; then
+    send_account_status_notif "$proto" "$user" "locked" "quota" "{\"limit_gb\":${limit_gb},\"used_bytes\":${used_bytes:-0}}"
+  fi
   systemctl restart xray >/dev/null 2>&1
 }
 

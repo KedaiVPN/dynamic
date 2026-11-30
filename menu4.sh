@@ -332,7 +332,7 @@ echo -e "${BIRed} ║   ${BIRed}[${BIWhite}03${BIRed}]${BIWhite} EDIT BANNER    
 echo -e "${BIRed} ║   ${BIRed}[${BIWhite}04${BIRed}]${BIWhite} CHECK BANDWIDTH      ${BIRed}[${BIWhite}16${BIRed}]${BIWhite} CLEAR LOG               ${BIRed}║${NC}"
 echo -e "${BIRed} ║   ${BIRed}[${BIWhite}05${BIRed}]${BIWhite} SPEEDTEST            ${BIRed}[${BIWhite}17${BIRed}]${BIWhite} DNS CHANGER             ${BIRed}║${NC}"
 echo -e "${BIRed} ║   ${BIRed}[${BIWhite}06${BIRed}]${BIWhite} LIMIT SPEED          ${BIRed}[${BIWhite}18${BIRed}]${BIWhite} NETFLIX CHECKER         ${BIRed}║${NC}"
-echo -e "${BIRed} ║   ${BIRed}[${BIWhite}07${BIRed}]${BIWhite} AUTO REBOOT          ${BIRed}[${BIWhite}19${BIRed}]${BIWhite} TENDANG                 ${BIRed}║${NC}"
+echo -e "${BIRed} ║   ${BIRed}[${BIWhite}07${BIRed}]${BIWhite} AUTO REBOOT          ${BIRed}[${BIWhite}19${BIRed}]${BIWhite} NOTIF STATUS ACCOUNT    ${BIRed}║${NC}"
 echo -e "${BIRed} ║   ${BIRed}[${BIWhite}08${BIRed}]${BIWhite} REBOOT               ${BIRed}[${BIWhite}20${BIRed}]${BIWhite} XRAY-CORE MENU          ${BIRed}║${NC}"
 echo -e "${BIRed} ║   ${BIRed}[${BIWhite}09${BIRed}]${BIWhite} RESTART              ${BIRed}[${BIWhite}21${BIRed}]${BIWhite} INSTALL BBRPLUS         ${BIRed}║${NC}"
 echo -e "${BIRed} ║   ${BIRed}[${BIWhite}10${BIRed}]${BIWhite} RAM MONITOR          ${BIRed}[${BIWhite}22${BIRed}]${BIWhite} SWAPRAM MENU            ${BIRed}║${NC}"
@@ -360,7 +360,7 @@ case $opt_feat in
 16) clear && printf '\033[3J' ; clearlog ;;
 17) clear && printf '\033[3J' ; dns ;;
 18) clear && printf '\033[3J' ; netf ;;
-19) clear && printf '\033[3J' ; tendang ;;
+19) clear && printf '\033[3J' ; /usr/local/bin/api-modules/api-status-notif.sh ; menu_features ;;
 20) clear && printf '\033[3J' ; wget -q -O /usr/bin/xraychanger "https://raw.githubusercontent.com/NevermoreSSH/Xcore-custompath/main/xraychanger.sh" && chmod +x /usr/bin/xraychanger && xraychanger ;;
 21) clear && printf '\033[3J' ; bbr ;;
 22) clear && printf '\033[3J' ; wget -q -O /usr/bin/swapram "https://raw.githubusercontent.com/NevermoreSSH/swapram/main/swapram.sh" && chmod +x /usr/bin/swapram && swapram ;;
