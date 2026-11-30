@@ -33,6 +33,7 @@ WS_LOG_FILE="${WS_LOG_FILE:-/var/log/ws-stunnel.log}"
 RUN_LOCK_DIR="${RUN_LOCK_DIR:-/run/ssh-autokill}"
 LASTSCAN_FILE="${LASTSCAN_FILE:-$RUN_LOCK_DIR/lastscan}"
 DROPBEAR_JOURNAL_LINES="${DROPBEAR_JOURNAL_LINES:-5000}"
+DROPBEAR_AUTH_LOG="${DROPBEAR_AUTH_LOG:-/var/log/auth.log}"
 NOW_EPOCH="${NOW_EPOCH:-}"
 
 mkdir -p "$RUN_LOCK_DIR" 2>/dev/null || true
@@ -165,17 +166,22 @@ while read -r pid ppid etime owner args; do
     fi
 done < <(ps -eo pid=,ppid=,etimes=,user:64=,args= 2>/dev/null)
 
-# Lazy Dropbear journal loader (only invoked if an inbound Dropbear socket exists)
+# Lazy Dropbear journal + auth.log loader (only invoked if an inbound Dropbear socket exists)
 DROPBEAR_LOADED=0
 declare -A DROPBEAR_KEY_TO_USER
 load_dropbear_logs() {
     [ "$DROPBEAR_LOADED" -eq 1 ] && return
     DROPBEAR_LOADED=1
     local raw_db=""
+    if [ -f "$DROPBEAR_AUTH_LOG" ]; then
+        raw_db=$(grep 'dropbear' "$DROPBEAR_AUTH_LOG" 2>/dev/null | tail -n "$DROPBEAR_JOURNAL_LINES" || true)
+    fi
     if command -v journalctl >/dev/null 2>&1; then
-        raw_db=$(journalctl -u dropbear -n "$DROPBEAR_JOURNAL_LINES" --no-pager 2>/dev/null || true)
-    elif [ -f /var/log/auth.log ]; then
-        raw_db=$(grep 'dropbear' /var/log/auth.log 2>/dev/null | tail -n "$DROPBEAR_JOURNAL_LINES" || true)
+        local j_db
+        j_db=$(journalctl -u dropbear -n "$DROPBEAR_JOURNAL_LINES" --no-pager 2>/dev/null || true)
+        if [ -n "$j_db" ]; then
+            raw_db="${raw_db}"$'\n'"${j_db}"
+        fi
     fi
     while IFS= read -r line; do
         if [[ "$line" =~ auth\ succeeded\ for\ \'([a-zA-Z0-9._-]+)\'\ from\ ([0-9a-fA-F.:]+):([0-9]+) ]]; then
