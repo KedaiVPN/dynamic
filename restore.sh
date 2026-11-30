@@ -32,20 +32,22 @@ red='\e[1;31m'
 green='\e[0;32m'
 purple='\e[0;35m'
 orange='\e[0;33m'
+BIRed='\033[1;91m'
+BIGreen='\033[1;92m'
+BIYellow='\033[1;93m'
+BICyan='\033[1;96m'
+BIWhite='\033[1;97m'
+UWhite='\033[4;37m'
 NC='\e[0m'
 clear && printf '\033[3J'
+echo -e "${BIRed} ╔══════════════════════════════════════════════════════════╗${NC}"
+echo -e "${BIRed} ║            ${BIWhite}${UWhite}> RESTORE SSH & XRAY ACCOUNT <${NC}                ${BIRed}║${NC}"
+echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}"
+echo -e "${BIRed} ║   ${BIRed}[${BIWhite}01${BIRed}]${BIWhite} Restore Via Google Drive                          ${BIRed}║${NC}"
+echo -e "${BIRed} ║   ${BIRed}[${BIWhite}02${BIRed}]${BIWhite} Restore Via Telegram                              ${BIRed}║${NC}"
+echo -e "${BIRed} ╚══════════════════════════════════════════════════════════╝${NC}"
 echo ""
-echo -e   "  \e[$line═══════════════════════════════════════════════════════\e[m"
-echo -e   "  \e[$back_text            \e[30m[\e[$box RESTORE SSH & XRAY ACCOUNT \e[30m ]\e[1m            \e[m"
-echo -e   "  \e[$line═══════════════════════════════════════════════════════\e[m"
-echo ""
-echo " This Feature Can Only Be Used According To VPS Data With This Autoscript"
-echo " Please Choose The Restore Method:"
-echo ""
-echo " 1. Via Gdrive"
-echo " 2. Via Telegram"
-echo ""
-read -rp " Pilih Opsi Restore (1/2): " -e opsi_restore
+read -rp " Pilih Opsi Restore (1/2) : " -e opsi_restore
 echo ""
 
 if [[ "$opsi_restore" == "1" ]]; then

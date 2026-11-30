@@ -83,12 +83,10 @@ menu
 }
 function detailws() {
 clear && printf '\033[3J'
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-echo -e "\\E[0;41;36m          DETAIL TROJAN ACCOUNT           \E[0m"
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
+_xray_ui_box_header "DETAIL TROJAN ACCOUNT"
 xray_list_accounts_table trojan
 echo ""
-read -rp "Input Username : " user
+read -rp " Input Username : " user
 if [ -z "$user" ]; then
 menu
 fi
@@ -104,29 +102,33 @@ if xray_account_detail_lookup trojan "$user"; then
     link_grpc="trojan://${DETAIL_UUID}@${domain}:${tr}?mode=gun&security=tls&type=grpc&serviceName=trojan-grpc&path=trojan-grpc&sni=${domain}#TROJAN_GRPC_${user}"
 
     clear && printf '\033[3J'
-    echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-    echo -e "\\E[0;41;36m       Detail Trojan Account      \E[0m"
-    echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-    echo -e "Remarks : ${user}"
-    echo -e "Domain : ${domain}"
-    echo -e "Status : ${DETAIL_STATE}"
-    echo -e "Expired On : ${DETAIL_EXP_DISPLAY}"
-    echo -e "Limit Bandwidth : ${DETAIL_QUOTA} GB"
-    echo -e "IP Limit : ${DETAIL_IP_LIMIT}"
-    echo -e "Path : ${TROJAN_WS_PATH}"
-    echo -e "ServiceName : trojan-grpc"
-    echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-    echo -e "Link WS : ${link_tls}"
-    echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-    echo -e "Link GO : ${link_go}"
-    echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-    echo -e "Link GRPC : ${link_grpc}"
+    local state_color="${BIGreen}"
+    [[ "$DETAIL_STATE" != "active" ]] && state_color="${BIRed}"
+    _xray_ui_box_header "DETAIL TROJAN ACCOUNT"
+    echo -e " ${BIYellow}Remarks         : ${BIWhite}${user}${NC}"
+    echo -e " ${BIYellow}Domain          : ${BIWhite}${domain}${NC}"
+    echo -e " ${BIYellow}Status          : ${state_color}${DETAIL_STATE}${NC}"
+    echo -e " ${BIYellow}Expired On      : ${BIGreen}${DETAIL_EXP_DISPLAY}${NC}"
+    echo -e " ${BIYellow}Limit Bandwidth : ${BICyan}${DETAIL_QUOTA} GB${NC}"
+    echo -e " ${BIYellow}IP Limit        : ${BICyan}${DETAIL_IP_LIMIT}${NC}"
+    echo -e " ${BIYellow}Path            : ${BICyan}${TROJAN_WS_PATH}${NC}"
+    echo -e " ${BIYellow}ServiceName     : ${BICyan}trojan-grpc${NC}"
+    _xray_ui_divider
+    echo -e " ${BIYellow}Link WS         :${NC}"
+    echo -e " ${BICyan}${link_tls}${NC}"
+    _xray_ui_divider
+    echo -e " ${BIYellow}Link GO         :${NC}"
+    echo -e " ${BICyan}${link_go}${NC}"
+    _xray_ui_divider
+    echo -e " ${BIYellow}Link GRPC       :${NC}"
+    echo -e " ${BICyan}${link_grpc}${NC}"
+    _xray_ui_box_footer
 else
     echo ""
-    echo "Account not found in Xray account data."
+    echo -e " ${BIRed}Account not found in Xray account data.${NC}"
 fi
 echo ""
-read -n 1 -s -r -p "Press any key to back on menu"
+read -n 1 -s -r -p " Press any key to back on menu"
 menu
 }
 function renewws(){
@@ -134,28 +136,26 @@ clear && printf '\033[3J'
 NUMBER_OF_CLIENTS=$(grep -c -E "^#trg " "/etc/xray/config.json")
 	if [[ ${NUMBER_OF_CLIENTS} == '0' ]]; then
 		clear && printf '\033[3J'
-        echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-        echo -e "\\E[0;41;36m            Renew Trojan             \E[0m"
-        echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
+        _xray_ui_box_header "RENEW TROJAN"
 		echo ""
-		echo "You have no existing clients!"
+		echo -e " ${BIRed}You have no existing clients!${NC}"
 		echo ""
-		echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
+		_xray_ui_box_footer
         echo ""
-        read -n 1 -s -r -p "Press any key to back on menu"
+        read -n 1 -s -r -p " Press any key to back on menu"
         menu
 	fi
 
 	clear && printf '\033[3J'
-	echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-    echo -e "\\E[0;41;36m            Renew Trojan             \E[0m"
-    echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
+	_xray_ui_box_header "RENEW TROJAN"
     echo ""
-  	grep -E "^#trg " "/etc/xray/config.json" | cut -d ' ' -f 2-3 | nl -w2 -s '. ' | sort | uniq
+  	grep -E "^#trg " "/etc/xray/config.json" | cut -d ' ' -f 2-3 | nl -w2 -s '. ' | sort | uniq | while IFS= read -r _row; do
+        echo -e " ${BIWhite}$_row${NC}"
+    done
     echo ""
-    red "tap enter to go back"
-    echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-	read -rp "Input Username : " user
+    echo -e " ${BIRed}Tap enter to go back${NC}"
+    _xray_ui_box_footer
+	read -rp " Input Username : " user
     if [ -z $user ]; then
     menu
     else
@@ -240,17 +240,15 @@ NUMBER_OF_CLIENTS=$(grep -c -E "^#trg " "/etc/xray/config.json")
 
     systemctl restart xray > /dev/null 2>&1
     clear && printf '\033[3J'
-    echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-    echo " Trojan Account Was Successfully Renewed"
-    echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
+    _xray_ui_box_header "TROJAN ACCOUNT RENEWED"
     echo ""
-    echo " Client Name : $user"
-    echo " Expired On  : $exp4"
-    echo " Limit Baru  : ${quota} GB"
+    echo -e " ${BIYellow}Client Name : ${BIWhite}$user${NC}"
+    echo -e " ${BIYellow}Expired On  : ${BIGreen}$exp4${NC}"
+    echo -e " ${BIYellow}Limit Baru  : ${BICyan}${quota} GB${NC}"
     echo ""
-    echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
+    _xray_ui_box_footer
     echo ""
-    read -n 1 -s -r -p "Press any key to back on menu"
+    read -n 1 -s -r -p " Press any key to back on menu"
     menu
   fi
 }
@@ -259,33 +257,35 @@ clear && printf '\033[3J'
 mapfile -t del_rows < <(xray_list_deletable_accounts trojan)
 NUMBER_OF_CLIENTS=${#del_rows[@]}
 	if [[ ${NUMBER_OF_CLIENTS} == '0' ]]; then
+		_xray_ui_box_header "DELETE TROJAN ACCOUNT"
 		echo ""
-		echo "You have no existing clients!"
+		echo -e " ${BIRed}You have no existing clients!${NC}"
 		echo ""
-		read -n 1 -s -r -p "Press any key to back on menu"
+		_xray_ui_box_footer
+		read -n 1 -s -r -p " Press any key to back on menu"
 		menu
 	fi
 
 	clear && printf '\033[3J'
-	echo ""
-	echo " Select the existing client you want to remove"
-	echo " Press CTRL+C or x to return"
-	echo " ==============================="
-	echo "     No  Expired     User"
+	_xray_ui_box_header "DELETE TROJAN ACCOUNT"
+	echo -e " ${BIYellow}Select the existing client you want to remove${NC}"
+	echo -e " ${BIYellow}No   Expired     User${NC}"
+	_xray_ui_divider
 	for i in "${!del_rows[@]}"; do
 		IFS='|' read -r r_user r_exp r_state <<< "${del_rows[$i]}"
 		if [[ "$r_state" == "ACTIVE" ]]; then
-			printf "%4d) %-11s %s\n" $((i + 1)) "$r_exp" "$r_user"
+			printf " ${BIRed}[${BIWhite}%2d${BIRed}]${NC} ${BIYellow}%-11s${NC} ${BIWhite}%s${NC}\n" $((i + 1)) "$r_exp" "$r_user"
 		else
-			printf "%4d) %-11s %s [%s]\n" $((i + 1)) "$r_exp" "$r_user" "$r_state"
+			printf " ${BIRed}[${BIWhite}%2d${BIRed}]${NC} ${BIYellow}%-11s${NC} ${BIWhite}%s${NC} ${BIRed}[%s]${NC}\n" $((i + 1)) "$r_exp" "$r_user" "$r_state"
 		fi
 	done
+	_xray_ui_box_footer
 	CLIENT_NUMBER=""
 	until [[ "$CLIENT_NUMBER" =~ ^[0-9]+$ && "$CLIENT_NUMBER" -ge 1 && "$CLIENT_NUMBER" -le ${NUMBER_OF_CLIENTS} ]]; do
 		if [[ ${NUMBER_OF_CLIENTS} == '1' ]]; then
-			read -rp "Select one client [1] (x=back): " CLIENT_NUMBER
+			read -rp " Select one client [1] (x=back) : " CLIENT_NUMBER
 		else
-			read -rp "Select one client [1-${NUMBER_OF_CLIENTS}] (x=back): " CLIENT_NUMBER
+			read -rp " Select one client [1-${NUMBER_OF_CLIENTS}] (x=back) : " CLIENT_NUMBER
 		fi
 		if [[ "$CLIENT_NUMBER" == "x" || "$CLIENT_NUMBER" == "X" ]]; then
 			menu
@@ -309,16 +309,12 @@ sed -i "/^$user /d" "$limit_file" "$lock_file" "$iplock_file" "$ip_limit_file" "
 sed -i "/^$user trojan /d" /etc/expired-users.db 2>/dev/null
 systemctl restart xray.service >/dev/null 2>&1 || true
 clear && printf '\033[3J'
-echo ""
-echo "==============================="
-echo "  XRAYS/Trojan Account Deleted  "
-echo "==============================="
-echo "Username  : $user"
-echo "Expired   : $exp"
-echo "==============================="
-echo "Script Mod By Kedai SSH"
+_xray_ui_box_header "TROJAN ACCOUNT DELETED"
+echo -e " ${BIYellow}Username  : ${BIWhite}$user${NC}"
+echo -e " ${BIYellow}Expired   : ${BIWhite}$exp${NC}"
+_xray_ui_box_footer
     echo ""
-    read -n 1 -s -r -p "Press any key to back on menu"
+    read -n 1 -s -r -p " Press any key to back on menu"
     
     menu
 }
@@ -352,29 +348,30 @@ mapfile -t locked_rows < <(
 
 NUMBER_OF_CLIENTS=${#locked_rows[@]}
 if [[ ${NUMBER_OF_CLIENTS} == '0' ]]; then
+  _xray_ui_box_header "UNLOCK TROJAN ACCOUNT"
   echo ""
-  echo "No locked Trojan accounts found!"
+  echo -e " ${BIGreen}No locked Trojan accounts found!${NC}"
   echo ""
-  read -n 1 -s -r -p "Press any key to back on menu"
+  _xray_ui_box_footer
+  read -n 1 -s -r -p " Press any key to back on menu"
   menu
 fi
 
-echo ""
-echo " Select the locked client you want to unlock"
-echo " Press CTRL+C to return"
-echo " ==============================="
-echo "     No  Expired     User        Reason"
+_xray_ui_box_header "UNLOCK TROJAN ACCOUNT"
+echo -e " ${BIYellow}No   Expired     User         Reason${NC}"
+_xray_ui_divider
 for i in "${!locked_rows[@]}"; do
   IFS='|' read -r kind u_name u_uuid u_exp <<< "${locked_rows[$i]}"
   reason_label=$([[ "$kind" == "ip" ]] && echo "Multi-IP" || echo "Quota")
-  printf "%3d) %-11s %-12s %s\n" $((i + 1)) "$u_exp" "$u_name" "$reason_label"
+  printf " ${BIRed}[${BIWhite}%2d${BIRed}]${NC} ${BIYellow}%-11s${NC} ${BIWhite}%-12s${NC} ${BIRed}%s${NC}\n" $((i + 1)) "$u_exp" "$u_name" "$reason_label"
 done
+_xray_ui_box_footer
 CLIENT_NUMBER=""
 until [[ ${CLIENT_NUMBER} =~ ^[0-9]+$ && ${CLIENT_NUMBER} -ge 1 && ${CLIENT_NUMBER} -le ${NUMBER_OF_CLIENTS} ]]; do
   if [[ ${NUMBER_OF_CLIENTS} == '1' ]]; then
-    read -rp "Select one client [1]: " CLIENT_NUMBER
+    read -rp " Select one client [1] : " CLIENT_NUMBER
   else
-    read -rp "Select one client [1-${NUMBER_OF_CLIENTS}]: " CLIENT_NUMBER
+    read -rp " Select one client [1-${NUMBER_OF_CLIENTS}] : " CLIENT_NUMBER
   fi
 done
 IFS='|' read -r kind user uuid exp <<< "${locked_rows[$((CLIENT_NUMBER - 1))]}"
@@ -388,16 +385,13 @@ if [[ "$kind" == "ip" ]]; then
 },{"password": "'""$uuid""'","email": "'""$user""'"' /etc/xray/config.json
   systemctl restart xray >/dev/null 2>&1
   clear && printf '\033[3J'
+  _xray_ui_box_header "TROJAN ACCOUNT UNLOCKED"
+  echo -e " ${BIYellow}Username  : ${BIWhite}$user${NC}"
+  echo -e " ${BIYellow}Expired   : ${BIWhite}$exp${NC}"
+  echo -e " ${BIYellow}Reason    : ${BIGreen}Multi-IP${NC}"
+  _xray_ui_box_footer
   echo ""
-  echo "==============================="
-  echo "  XRAYS/Trojan Account Unlocked"
-  echo "==============================="
-  echo "Username  : $user"
-  echo "Expired   : $exp"
-  echo "Reason    : Multi-IP"
-  echo "==============================="
-  echo ""
-  read -n 1 -s -r -p "Press any key to back on menu"
+  read -n 1 -s -r -p " Press any key to back on menu"
   menu
 fi
 
@@ -426,31 +420,26 @@ sed -i '/#trojangrpc$/a\#trg '"$user $exp"'\
 },{"password": "'""$uuid""'","email": "'""$user""'"' /etc/xray/config.json
 systemctl restart xray >/dev/null 2>&1
 clear && printf '\033[3J'
+_xray_ui_box_header "TROJAN ACCOUNT UNLOCKED"
+echo -e " ${BIYellow}Username  : ${BIWhite}$user${NC}"
+echo -e " ${BIYellow}Expired   : ${BIWhite}$exp${NC}"
+echo -e " ${BIYellow}Limit     : ${BICyan}${quota} GB${NC}"
+_xray_ui_box_footer
 echo ""
-echo "==============================="
-echo "  XRAYS/Trojan Account Unlocked"
-echo "==============================="
-echo "Username  : $user"
-echo "Expired   : $exp"
-echo "Limit     : ${quota} GB"
-echo "==============================="
-echo ""
-read -n 1 -s -r -p "Press any key to back on menu"
+read -n 1 -s -r -p " Press any key to back on menu"
 menu
 }
 
 function trialtrojan(){
     clear && printf '\033[3J'
-    echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-    echo -e "\E[0;41;36m               TRIAL TROJAN               \E[0m"
-    echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
+    _xray_ui_box_header "TRIAL TROJAN"
 
     rand_suffix=$(head /dev/urandom | tr -dc A-Za-z0-9 | head -c 3)
     user="trialTR${rand_suffix}"
 
-    read -p "Masa Aktif (Menit): " masa_aktif_menit
+    read -p " Masa Aktif (Menit) : " masa_aktif_menit
     if [[ -z "$masa_aktif_menit" || ! "$masa_aktif_menit" =~ ^[0-9]+$ ]]; then
-        echo -e "${EROR} Input tidak valid!"
+        echo -e " ${BIRed}Input tidak valid!${NC}"
         sleep 2
         menu
     fi
@@ -511,24 +500,25 @@ function trialtrojan(){
 
     # Display
     clear && printf '\033[3J'
-    echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-    echo -e "\E[0;41;36m       TRIAL TROJAN ACCOUNT        \E[0m"
-    echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-    echo -e "Remarks   : ${user}"
-    echo -e "Domain    : ${domain}"
-    echo -e "Port      : ${tr}"
-    echo -e "ID        : ${uuid}"
-    echo -e "Limit     : ${quota} GB"
-    echo -e "Expired   : ${masa_aktif_menit} Menit"
-    echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-    echo -e "Link WS   : ${trojanlink1}"
-    echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-    echo -e "Link GO   : ${trojanlink2}"
-    echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-    echo -e "Link GRPC : ${trojanlink4}"
-    echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
+    _xray_ui_box_header "TRIAL TROJAN ACCOUNT"
+    echo -e " ${BIYellow}Remarks   : ${BIWhite}${user}${NC}"
+    echo -e " ${BIYellow}Domain    : ${BIWhite}${domain}${NC}"
+    echo -e " ${BIYellow}Port      : ${BICyan}${tr}${NC}"
+    echo -e " ${BIYellow}ID        : ${BIWhite}${uuid}${NC}"
+    echo -e " ${BIYellow}Limit     : ${BICyan}${quota} GB${NC}"
+    echo -e " ${BIYellow}Expired   : ${BIGreen}${masa_aktif_menit} Menit${NC}"
+    _xray_ui_divider
+    echo -e " ${BIYellow}Link WS   :${NC}"
+    echo -e " ${BICyan}${trojanlink1}${NC}"
+    _xray_ui_divider
+    echo -e " ${BIYellow}Link GO   :${NC}"
+    echo -e " ${BICyan}${trojanlink2}${NC}"
+    _xray_ui_divider
+    echo -e " ${BIYellow}Link GRPC :${NC}"
+    echo -e " ${BICyan}${trojanlink4}${NC}"
+    _xray_ui_box_footer
 
-    read -n 1 -s -r -p "Press any key to back on menu"
+    read -n 1 -s -r -p " Press any key to back on menu"
     menu
 }
 
@@ -560,5 +550,5 @@ case $opt in
 8) clear && printf '\033[3J' ; xray_autolock_menu ; menu ;;
 0) clear && printf '\033[3J' ; menu ;;
 x) exit ;;
-*) echo -e "" ; echo "Press any key to back on menu" ; sleep 1 ; menu ;;
+*) echo -e " ${BIRed}Invalid option.${NC}" ; sleep 1 ; menu-trojan ;;
 esac

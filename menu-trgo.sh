@@ -70,26 +70,47 @@ export NETWORK_IFACE="$(ip route show to default | awk '{print $5}')"
 # // Validate Result ( 1 )
 touch
 clear && printf '\033[3J'
+function _trgo_ui_box_header() {
+    local title="$1"
+    local inner=58
+    local label="> ${title} <"
+    local len=${#label}
+    local left=$(( (inner - len) / 2 ))
+    local right=$(( inner - len - left ))
+    echo -e "${BIRed} ╔══════════════════════════════════════════════════════════╗${NC}"
+    printf "${BIRed} ║%*s${BIWhite}${UWhite}%s${NC}%*s${BIRed}║${NC}\n" "$left" "" "$label" "$right" ""
+    echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}"
+}
+
+function _trgo_ui_box_footer() {
+    echo -e "${BIRed} ╚══════════════════════════════════════════════════════════╝${NC}"
+}
+
+function _trgo_ui_divider() {
+    echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}"
+}
+
 function deltrgo(){
 clear && printf '\033[3J'
 NUMBER_OF_CLIENTS=$(grep -c -E "^### " "/etc/trojan-go/akun.conf")
 	if [[ ${NUMBER_OF_CLIENTS} == '0' ]]; then
 		echo ""
-		echo "You have no existing clients!"
+		echo -e " ${BIRed}You have no existing clients!${NC}"
 		exit 1
 	fi
 
-	echo ""
-	echo " Select the existing client you want to remove"
-	echo " Press CTRL+C to return"
-	echo " ==============================="
-	echo "     No  Expired   User"
+	_trgo_ui_box_header "DELETE TROJAN GO"
+	echo -e " ${BIYellow}Select the existing client you want to remove${NC}"
+	echo -e " ${BIYellow}Press CTRL+C to return${NC}"
+	_trgo_ui_divider
+	echo -e " ${BIYellow}    No  Expired   User${NC}"
 	grep -E "^### " "/etc/trojan-go/akun.conf" | cut -d ' ' -f 2-3 | nl -s ') '
+	_trgo_ui_box_footer
 	until [[ ${CLIENT_NUMBER} -ge 1 && ${CLIENT_NUMBER} -le ${NUMBER_OF_CLIENTS} ]]; do
 		if [[ ${CLIENT_NUMBER} == '1' ]]; then
-			read -rp "Select one client [1]: " CLIENT_NUMBER
+			read -rp " Select one client [1]: " CLIENT_NUMBER
 		else
-			read -rp "Select one client [1-${NUMBER_OF_CLIENTS}]: " CLIENT_NUMBER
+			read -rp " Select one client [1-${NUMBER_OF_CLIENTS}]: " CLIENT_NUMBER
 		fi
 	done
 CLIENT_NAME=$(grep -E "^### " "/etc/trojan-go/akun.conf" | cut -d ' ' -f 2-3 | sed -n "${CLIENT_NUMBER}"p)
@@ -100,15 +121,13 @@ sed -i '/^,"'"$user"'"$/d' /etc/trojan-go/config.json
 systemctl restart trojan-go.service
 service cron restart
 clear && printf '\033[3J'
+_trgo_ui_box_header "TROJAN GO DELETED"
 echo ""
-echo "============================"
-echo "  TrojanGo Account Deleted  "
-echo "============================"
-echo "Username : $user"
-echo "Expired  : $exp"
-echo "============================"
-echo "Script Mod By Akhir Zaman"
-read -n 1 -s -r -p "Press any key to back on menu"
+echo -e " ${BIYellow}Username : ${BIWhite}$user${NC}"
+echo -e " ${BIYellow}Expired  : ${BIGreen}$exp${NC}"
+echo ""
+_trgo_ui_box_footer
+read -n 1 -s -r -p " Press any key to back on menu"
 
 menu
 }
@@ -116,9 +135,7 @@ function cektrgo(){
 clear && printf '\033[3J'
 echo -n > /tmp/other.txt
 data=( `cat /etc/trojan-go/akun.conf | grep '^###' | cut -d ' ' -f 2`);
-echo "------------------------------------";
-echo "-----=[ Trojan-Go User Login ]=-----";
-echo "------------------------------------";
+_trgo_ui_box_header "TROJAN-GO USER LOGIN"
 for akun in "${data[@]}"
 do
 if [[ -z "$akun" ]]; then
@@ -142,19 +159,18 @@ if [[ -z "$jum" ]]; then
 echo > /dev/null
 else
 jum2=$(cat /tmp/iptrojango.txt | nl)
-echo "user : $akun";
-echo "$jum2";
-echo "------------------------------------";
+echo -e " ${BIYellow}user : ${BIGreen}$akun${NC}"
+echo -e "${BIWhite}$jum2${NC}"
+_trgo_ui_divider
 fi
 rm -rf /tmp/iptrojango.txt
 done
 oth=$(cat /tmp/other.txt | sort | uniq | nl)
-echo "other";
-echo "$oth";
-echo "------------------------------------";
-echo "Script By Akhir Zaman"
+echo -e " ${BIYellow}other :${NC}"
+echo -e "${BIWhite}$oth${NC}"
+_trgo_ui_box_footer
 rm -rf /tmp/other.txt
-read -n 1 -s -r -p "Press any key to back on menu"
+read -n 1 -s -r -p " Press any key to back on menu"
 
 menu
 }
@@ -164,24 +180,25 @@ NUMBER_OF_CLIENTS=$(grep -c -E "^### " "/etc/trojan-go/akun.conf")
 	if [[ ${NUMBER_OF_CLIENTS} == '0' ]]; then
 		clear && printf '\033[3J'
 		echo ""
-		echo "You have no existing clients!"
+		echo -e " ${BIRed}You have no existing clients!${NC}"
 		exit 1
 	fi
 
 	clear && printf '\033[3J'
-	echo ""
-	echo "Select the existing client you want to renew"
-	echo " Press CTRL+C to return"
-	echo -e "==============================="
+	_trgo_ui_box_header "RENEW TROJAN GO"
+	echo -e " ${BIYellow}Select the existing client you want to renew${NC}"
+	echo -e " ${BIYellow}Press CTRL+C to return${NC}"
+	_trgo_ui_divider
 	grep -E "^### " "/etc/trojan-go/akun.conf" | cut -d ' ' -f 2-3 | nl -s ') '
+	_trgo_ui_box_footer
 	until [[ ${CLIENT_NUMBER} -ge 1 && ${CLIENT_NUMBER} -le ${NUMBER_OF_CLIENTS} ]]; do
 		if [[ ${CLIENT_NUMBER} == '1' ]]; then
-			read -rp "Select one client [1]: " CLIENT_NUMBER
+			read -rp " Select one client [1]: " CLIENT_NUMBER
 		else
-			read -rp "Select one client [1-${NUMBER_OF_CLIENTS}]: " CLIENT_NUMBER
+			read -rp " Select one client [1-${NUMBER_OF_CLIENTS}]: " CLIENT_NUMBER
 		fi
 	done
-read -p "Expired (Days) : " masaaktif
+read -p " Expired (Days) : " masaaktif
 user=$(grep -E "^### " "/etc/trojan-go/akun.conf" | cut -d ' ' -f 2 | sed -n "${CLIENT_NUMBER}"p)
 exp=$(grep -E "^### " "/etc/trojan-go/akun.conf" | cut -d ' ' -f 3 | sed -n "${CLIENT_NUMBER}"p)
 now=$(date +%Y-%m-%d)
@@ -192,43 +209,36 @@ exp3=$(($exp2 + $masaaktif))
 exp4=`date -d "$exp3 days" +"%Y-%m-%d"`
 sed -i "s/### $user $exp/### $user $exp4/g" /etc/trojan-go/akun.conf
 clear && printf '\033[3J'
+_trgo_ui_box_header "TROJAN GO RENEWED"
 echo ""
-echo "============================"
-echo "  TrojanGo Account Renewed  "
-echo "============================"
-echo "Username : $user"
-echo "Expired  : $exp4"
-echo "=========================="
-echo "Script Mod By Akhir Zaman"
-read -n 1 -s -r -p "Press any key to back on menu"
+echo -e " ${BIYellow}Username : ${BIWhite}$user${NC}"
+echo -e " ${BIYellow}Expired  : ${BIGreen}$exp4${NC}"
+echo ""
+_trgo_ui_box_footer
+read -n 1 -s -r -p " Press any key to back on menu"
 
 menu
 }
 clear && printf '\033[3J'
-echo -e "\e[33mттттттттттттттттттттттттттттттттттт\033[0m"
-echo -e "\E[0;100;33m      тЂ TROJAN Go MENU тЂ          \E[0m"
-echo -e "\e[33mттттттттттттттттттттттттттттттттттт\033[0m"
-echo -e ""
-echo -e " [\e[36m1\e[0m] Create Account Trojan Go "
-#echo -e " [\e[36m2\e[0m] Trial Account Trojan Go "
-echo -e " [\e[36m2\e[0m] Renew Account Trojan Go "
-echo -e " [\e[36m3\e[0m] Delete Account Trojan Go "
-echo -e " [\e[36m4\e[0m] Check User Login Trojan Go"
-echo -e ""
-echo -e   ""
-echo -e   "Press x or [ Ctrl+C ] тЂ To-Exit"
+echo -e "${BIRed} ╔══════════════════════════════════════════════════════════╗${NC}"
+echo -e "${BIRed} ║                    ${BIWhite}${UWhite}> TROJAN GO MENU <${NC}                    ${BIRed}║${NC}"
+echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}"
+echo -e "${BIRed} ║   ${BIRed}[${BIWhite}01${BIRed}]${BIWhite} Create Account Trojan Go                          ${BIRed}║${NC}"
+echo -e "${BIRed} ║   ${BIRed}[${BIWhite}02${BIRed}]${BIWhite} Renew Account Trojan Go                           ${BIRed}║${NC}"
+echo -e "${BIRed} ║   ${BIRed}[${BIWhite}03${BIRed}]${BIWhite} Delete Account Trojan Go                          ${BIRed}║${NC}"
+echo -e "${BIRed} ║   ${BIRed}[${BIWhite}04${BIRed}]${BIWhite} Check User Login Trojan Go                        ${BIRed}║${NC}"
+echo -e "${BIRed} ╚══════════════════════════════════════════════════════════╝${NC}"
+echo -e "     ${BIYellow}Press x or [ Ctrl+C ] • To-${BIWhite}Exit${NC}"
 echo ""
-echo -e "\e[33mттттттттттттттттттттттттттттттттттт\033[0m"
-echo -e ""
 read -p " Select menu : " opt
 echo -e ""
 case $opt in
-1) clear && printf '\033[3J' ; add-trgo ;;
+1|01) clear && printf '\033[3J' ; add-trgo ;;
 #2) clear && printf '\033[3J' ; trialtrojango ;;
-2) clear && printf '\033[3J' ; renewtrgo ;;
-3) clear && printf '\033[3J' ; deltrgo ;;
-4) clear && printf '\033[3J' ; cektrgo ;;
+2|02) clear && printf '\033[3J' ; renewtrgo ;;
+3|03) clear && printf '\033[3J' ; deltrgo ;;
+4|04) clear && printf '\033[3J' ; cektrgo ;;
 0) clear && printf '\033[3J' ; menu ;;
-x) exit ;;
-*) echo -e "" ; echo "Press any key to back on menu" ; sleep 1 ; menu ;;
+x|X) exit ;;
+*) echo -e " ${BIRed}Invalid option.${NC}" ; sleep 1 ; menu ;;
 esac

@@ -3,6 +3,29 @@
 # config.json remains the source of truth for active accounts; lock-<protocol>
 # remains the source of truth after a bandwidth lock removes an account from it.
 
+_xray_ui_box_header() {
+    local title="$1"
+    local inner=58
+    local label="> ${title} <"
+    local len=${#label}
+    local left=$(( (inner - len) / 2 ))
+    local right=$(( inner - len - left ))
+    local BIRed='\033[1;91m' BIWhite='\033[1;97m' UWhite='\033[4;37m' NC='\033[0m'
+    echo -e "${BIRed} ╔══════════════════════════════════════════════════════════╗${NC}"
+    printf '%b ║%*s%b%b%s%b%*s%b║%b\n' "$BIRed" "$left" '' "$BIWhite" "$UWhite" "$label" "$NC" "$right" '' "$BIRed" "$NC"
+    echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}"
+}
+
+_xray_ui_box_footer() {
+    local BIRed='\033[1;91m' NC='\033[0m'
+    echo -e "${BIRed} ╚══════════════════════════════════════════════════════════╝${NC}"
+}
+
+_xray_ui_divider() {
+    local BIRed='\033[1;91m' NC='\033[0m'
+    echo -e "${BIRed} ════════════════════════════════════════════════════════════${NC}"
+}
+
 xray_format_exp() {
     local protocol="$1" user="$2" fallback_exp="${3:-}"
     local exp_db="${4:-/etc/expired-users.db}"
@@ -185,15 +208,17 @@ xray_list_accounts_table() {
     lock_file="${limit_dir}/lock-${protocol}"
     iplock_file="${limit_dir}/iplock-${protocol}"
 
-    echo "USERNAME          EXP DATE          STATUS"
-    echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
+    local BIYellow='\033[1;93m' BIWhite='\033[1;97m' NC='\033[0m'
+    _xray_ui_box_header "${protocol^^} ACCOUNT LIST"
+    echo -e " ${BIYellow}USERNAME          EXP DATE          STATUS${NC}"
+    _xray_ui_divider
 
     local count=0
     local user fallback_exp status exp_display
     while IFS='|' read -r user fallback_exp status; do
         [[ -n "$user" ]] || continue
         exp_display=$(xray_format_exp "$protocol" "$user" "$fallback_exp" "$exp_db")
-        printf "%-17s %-17s %s\n" "$user" "$exp_display" "$status"
+        printf " %-17s %-17s %s\n" "$user" "$exp_display" "$status"
         count=$((count + 1))
     done < <(
         awk -v m1="$marker" -v m2="$marker_grpc" -v lock_file="$lock_file" -v iplock_file="$iplock_file" '
@@ -241,9 +266,9 @@ xray_list_accounts_table() {
         ' <(cat "$config_file" 2>/dev/null || true)
     )
 
-    echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-    echo "Account number: $count user"
-    echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
+    _xray_ui_divider
+    echo -e " ${BIWhite}Account number: $count user${NC}"
+    _xray_ui_box_footer
 }
 
 xray_list_deletable_accounts() {
@@ -321,11 +346,10 @@ xray_check_user_logins() {
         trojan) marker="#tr"; marker_grpc="#trg"; title="User Trojan Login" ;;
     esac
 
-    echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-    printf "\E[0;41;36m          %-17s        \E[0m\n" "$title"
-    echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-    printf "%-15s | %s\n" "Username" "IP Address"
-    echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
+    local BIYellow='\033[1;93m' BIWhite='\033[1;97m' NC='\033[0m'
+    _xray_ui_box_header "${title^^}"
+    echo -e " ${BIYellow}Username        | IP Address${NC}"
+    _xray_ui_divider
 
     local entries
     entries=$(python3 - "$config_file" "$access_log" "$marker" "$marker_grpc" "$window_sec" "$now_epoch" <<'PY'
@@ -401,23 +425,23 @@ PY
     if [[ -n "$entries" ]]; then
         while IFS='|' read -r user ip; do
             [[ -n "$user" ]] || continue
-            printf "%-15s | %s\n" "$user" "$ip"
+            printf " %-15s | %s\n" "$user" "$ip"
         done <<< "$entries"
     else
-        echo " No active ${protocol^} user login"
+        echo -e " ${BIYellow}No active ${protocol^} user login${NC}"
     fi
 
-    echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
+    _xray_ui_box_footer
 }
 
 xray_autolock_menu() {
     clear && printf '\033[3J'
-    local green="\033[32m" red="\033[31m" nc="\033[0m"
+    local BIRed='\033[1;91m' BIGreen='\033[1;92m' BIYellow='\033[1;93m' BIWhite='\033[1;97m' NC='\033[0m'
     local dur_file="/etc/xray/autolock-duration.conf"
     local disabled_file="/etc/xray/autolock-disabled"
     local cron_file="/etc/cron.d/xray-iplock"
     local cur_dur="5"
-    local sts="${red}[OFF]${nc}"
+    local sts="${BIRed}[OFF]${NC}"
 
     if [[ -r "$dur_file" ]]; then
         local raw_dur
@@ -428,29 +452,26 @@ xray_autolock_menu() {
     fi
 
     if [[ ! -f "$disabled_file" ]] && grep -q '/usr/bin/xray-iplock' "$cron_file" 2>/dev/null; then
-        sts="${green}[ON - ${cur_dur} Minutes]${nc}"
+        sts="${BIGreen}[ON - ${cur_dur} Minutes]${NC}"
     fi
 
-    echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-    echo -e "\E[44;1;39m         AUTOLOCK XRAY IP          \E[0m"
-    echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-    echo -e "Status AutoLock : $sts"
-    echo -e ""
-    echo -e "[1]  AutoLock 5 Minutes (Default)"
-    echo -e "[2]  AutoLock 10 Minutes"
-    echo -e "[3]  AutoLock 15 Minutes"
-    echo -e "[4]  Turn Off AutoLock MultiLogin"
-    echo -e "[x]  Back to Menu"
+    _xray_ui_box_header "AUTOLOCK XRAY IP"
+    echo -e " ${BIYellow}Status AutoLock : ${sts}"
+    _xray_ui_divider
+    echo -e "${BIRed} ║   ${BIRed}[${BIWhite}01${BIRed}]${BIWhite} AutoLock 5 Minutes (Default)                     ${BIRed}║${NC}"
+    echo -e "${BIRed} ║   ${BIRed}[${BIWhite}02${BIRed}]${BIWhite} AutoLock 10 Minutes                              ${BIRed}║${NC}"
+    echo -e "${BIRed} ║   ${BIRed}[${BIWhite}03${BIRed}]${BIWhite} AutoLock 15 Minutes                              ${BIRed}║${NC}"
+    echo -e "${BIRed} ║   ${BIRed}[${BIWhite}04${BIRed}]${BIWhite} Turn Off AutoLock MultiLogin                     ${BIRed}║${NC}"
+    echo -e "${BIRed} ║   ${BIRed}[${BIWhite} x${BIRed}]${BIWhite} Back to Menu                                     ${BIRed}║${NC}"
+    _xray_ui_box_footer
     echo ""
-    echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-    echo ""
-    read -rp "Select From Options [1-4 or x] : " opt_al
+    read -rp " Select From Options [1-4 or x] : " opt_al
     echo ""
     case "$opt_al" in
-        1|2|3)
+        1|01|2|02|3|03)
             local mins=5
-            [[ "$opt_al" == "2" ]] && mins=10
-            [[ "$opt_al" == "3" ]] && mins=15
+            [[ "$opt_al" == "2" || "$opt_al" == "02" ]] && mins=10
+            [[ "$opt_al" == "3" || "$opt_al" == "03" ]] && mins=15
             mkdir -p /etc/xray /etc/xray/limit
             rm -f "$disabled_file" /run/xray-iplock.lastscan
             : > /etc/xray/limit/warn-vmess
@@ -464,11 +485,11 @@ EOF
             chmod 644 "$cron_file"
             service cron reload >/dev/null 2>&1 || true
             service cron restart >/dev/null 2>&1 || true
-            echo "======================================"
-            echo "  Xray AutoLock : ${mins} Minutes (Check: 5m)"
-            echo "======================================"
+            _xray_ui_divider
+            echo -e " ${BIGreen}Xray AutoLock : ${BIWhite}${mins} Minutes ${BIYellow}(Check: 5m)${NC}"
+            _xray_ui_divider
             ;;
-        4)
+        4|04)
             mkdir -p /etc/xray /etc/xray/limit
             rm -f "$cron_file" /run/xray-iplock.lastscan
             : > /etc/xray/limit/warn-vmess
@@ -477,17 +498,17 @@ EOF
             touch "$disabled_file"
             service cron reload >/dev/null 2>&1 || true
             service cron restart >/dev/null 2>&1 || true
-            echo "======================================"
-            echo "  Xray AutoLock MultiLogin Turned Off"
-            echo "======================================"
+            _xray_ui_divider
+            echo -e " ${BIRed}Xray AutoLock MultiLogin Turned Off${NC}"
+            _xray_ui_divider
             ;;
         x|X)
             return 0
             ;;
         *)
-            echo "Invalid option."
+            echo -e " ${BIRed}Invalid option.${NC}"
             ;;
     esac
     echo ""
-    read -n 1 -s -r -p "Press any key to back on menu"
+    read -n 1 -s -r -p " Press any key to back on menu"
 }

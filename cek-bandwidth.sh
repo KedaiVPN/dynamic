@@ -78,180 +78,103 @@ bold='\033[1m'
 off='\x1b[m'
 
 clear && printf '\033[3J'
-echo -e ""
-echo -e "${cyan}======================================${off}"
-echo -e        "           BANDWITH MONITOR " | lolcat
-echo -e "${cyan}======================================${off}"
-echo -e "${green}"
-echo -e " 1 ⸩ View Total Bandwidth Remaining"
+echo -e "${BIRed} ╔══════════════════════════════════════════════════════════╗${NC}"
+echo -e "${BIRed} ║                   ${BIWhite}${UWhite}> BANDWIDTH MONITOR <${NC}                  ${BIRed}║${NC}"
+echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}"
+echo -e "${BIRed} ║   ${BIRed}[${BIWhite}01${BIRed}]${BIWhite} View Total Bandwidth Remaining                    ${BIRed}║${NC}"
+echo -e "${BIRed} ║   ${BIRed}[${BIWhite}02${BIRed}]${BIWhite} Usage Table Every 5 Minutes                       ${BIRed}║${NC}"
+echo -e "${BIRed} ║   ${BIRed}[${BIWhite}03${BIRed}]${BIWhite} Hourly Usage Table                                ${BIRed}║${NC}"
+echo -e "${BIRed} ║   ${BIRed}[${BIWhite}04${BIRed}]${BIWhite} Daily Usage Table                                 ${BIRed}║${NC}"
+echo -e "${BIRed} ║   ${BIRed}[${BIWhite}05${BIRed}]${BIWhite} Monthly Usage Table                               ${BIRed}║${NC}"
+echo -e "${BIRed} ║   ${BIRed}[${BIWhite}06${BIRed}]${BIWhite} Annual Usage Table                                ${BIRed}║${NC}"
+echo -e "${BIRed} ║   ${BIRed}[${BIWhite}07${BIRed}]${BIWhite} Highest Usage Table                               ${BIRed}║${NC}"
+echo -e "${BIRed} ║   ${BIRed}[${BIWhite}08${BIRed}]${BIWhite} Hourly Usage Statistics                           ${BIRed}║${NC}"
+echo -e "${BIRed} ║   ${BIRed}[${BIWhite}09${BIRed}]${BIWhite} View Current Active Usage                         ${BIRed}║${NC}"
+echo -e "${BIRed} ║   ${BIRed}[${BIWhite}10${BIRed}]${BIWhite} View Current Active Usage Traffic [5s]            ${BIRed}║${NC}"
+echo -e "${BIRed} ║   ${BIRed}[${BIWhite} x${BIRed}]${BIWhite} Back To Menu                                      ${BIRed}║${NC}"
+echo -e "${BIRed} ╚══════════════════════════════════════════════════════════╝${NC}"
+echo -e "     ${BIYellow}Press x or [ Ctrl+C ] • To-${BIWhite}Exit${NC}"
+echo ""
+read -p " Select menu : " noo
+echo ""
 
-echo -e " 2 ⸩ Usage Table Every 5 Minutes"
-
-echo -e " 3 ⸩ Hourly Usage Table"
-
-echo -e " 4 ⸩ Daily Usage Table"
-
-echo -e " 5 ⸩ Monthly Usage Table"
-
-echo -e " 6 ⸩ Annual Usage Table"
-
-echo -e " 7 ⸩ Highest Usage Table"
-
-echo -e " 8 ⸩ Hourly Usage Statistics"
-
-echo -e " 9 ⸩ View Current Active Usage"
-
-echo -e " 10 ⸩ View Current Active Usage Traffic [5s]"
-
-echo -e "     x ⸩   Menu"
-echo -e "${off}"
-echo -e "${cyan}======================================${off}"
-echo -e "${green}"
-read -p "     [#]  Masukkan Nomor :  " noo
-echo -e "${off}"
+_bw_header() {
+    local title="> $1 <"
+    local pad=$((58 - ${#title}))
+    local left=$((pad / 2))
+    local right=$((pad - left))
+    clear && printf '\033[3J'
+    echo -e "${BIRed} ╔══════════════════════════════════════════════════════════╗${NC}"
+    printf "${BIRed} ║%*s${BIWhite}${UWhite}%s${NC}%*s${BIRed}║${NC}\n" "$left" "" "$title" "$right" ""
+    echo -e "${BIRed} ╚══════════════════════════════════════════════════════════╝${NC}"
+    echo ""
+}
 
 case $noo in
-1)
-echo -e "${cyan}======================================${off}"
-echo -e "    TOTAL SERVER BANDWITH REMAINING" | lolcat
-echo -e "${cyan}======================================${off}"
-echo -e ""
-
+1|01)
+_bw_header "TOTAL SERVER BANDWIDTH REMAINING"
 vnstat
-
-echo -e ""
-echo -e "${cyan}======================================${off}"
-echo -e "$baris2" | lolcat
 ;;
 
-2)
-echo -e "${cyan}======================================${off}"
-echo -e "  BANDWITH USAGE EVERY 5 MINUTES" | lolcat
-echo -e "${cyan}======================================${off}"
-echo -e ""
-
+2|02)
+_bw_header "BANDWIDTH USAGE EVERY 5 MINUTES"
 vnstat -5
-
-echo -e ""
-echo -e "${cyan}======================================${off}"
-echo -e "$baris2" | lolcat
 ;;
 
-3)
-echo -e "${cyan}======================================${off}"
-echo -e "    HOURLY BANDWITH USAGE" | lolcat
-echo -e "${cyan}======================================${off}"
-echo -e ""
-
+3|03)
+_bw_header "HOURLY BANDWIDTH USAGE"
 vnstat -h
-
-echo -e ""
-echo -e "${cyan}======================================${off}"
-echo -e "$baris2" | lolcat
 ;;
 
-4)
-echo -e "${cyan}======================================${off}"
-echo -e "   DAILY BANDWITH USAGE" | lolcat
-echo -e "${cyan}======================================${off}"
-echo -e ""
-
+4|04)
+_bw_header "DAILY BANDWIDTH USAGE"
 vnstat -d
-
-echo -e ""
-echo -e "${cyan}======================================${off}"
-echo -e "$baris2" | lolcat
 ;;
 
-5)
-echo -e "${cyan}======================================${off}"
-echo -e "   BANDWITH USAGE EVERY MONTH" | lolcat
-echo -e "${cyan}======================================${off}"
-echo -e ""
-
+5|05)
+_bw_header "MONTHLY BANDWIDTH USAGE"
 vnstat -m
-
-echo -e ""
-echo -e "${cyan}======================================${off}"
-echo -e "$baris2" | lolcat
 ;;
 
-6)
-echo -e "${cyan}======================================${off}"
-echo -e "   BANDWITH USAGE EVERY YEAR" | lolcat
-echo -e "${cyan}======================================${off}"
-echo -e ""
-
+6|06)
+_bw_header "ANNUAL BANDWIDTH USAGE"
 vnstat -y
-
-echo -e ""
-echo -e "${cyan}======================================${off}"
-echo -e "$baris2" | lolcat
 ;;
 
-7)
-echo -e "${cyan}======================================${off}"
-echo -e "    HIGHEST BANDWITH USAGE" | lolcat
-echo -e "${cyan}======================================${off}"
-echo -e ""
-
+7|07)
+_bw_header "HIGHEST BANDWIDTH USAGE"
 vnstat -t
-
-echo -e ""
-echo -e "${cyan}======================================${off}"
-echo -e "$baris2" | lolcat
 ;;
 
-8)
-echo -e "${cyan}======================================${off}"
-echo -e " HOURLY USED BANDWITH GRAPH" | lolcat
-echo -e "${cyan}======================================${off}"
-echo -e ""
-
+8|08)
+_bw_header "HOURLY USED BANDWIDTH GRAPH"
 vnstat -hg
-
-echo -e ""
-echo -e "${cyan}======================================${off}"
-echo -e "$baris2" | lolcat
 ;;
 
-9)
-echo -e "${cyan}======================================${off}"
-echo -e "  LIVE CURRENT BANDWITH USAGE" | lolcat
-echo -e "${cyan}======================================${off}"
-echo -e " ${green}CTRL+C Untuk Berhenti!${off}"
-echo -e ""
-
+9|09)
+_bw_header "LIVE CURRENT BANDWIDTH USAGE"
+echo -e " ${BIYellow}CTRL+C Untuk Berhenti!${NC}"
+echo ""
 vnstat -l
-
-echo -e ""
-echo -e "${cyan}======================================${off}"
-echo -e "$baris2" | lolcat
 ;;
 
 10)
-echo -e "${cyan}======================================${off}"
-echo -e "   LIVE TRAFFIC USING BANDWITH " | lolcat
-echo -e "${cyan}======================================${off}"
-echo -e ""
-
+_bw_header "LIVE TRAFFIC USING BANDWIDTH"
 vnstat -tr
-
-echo -e ""
-echo -e "${cyan}======================================${off}"
-echo -e "$baris2" | lolcat
 ;;
 
-x)
+x|X)
 sleep 1
 menu
 ;;
 
 *)
 sleep 1
-echo -e "${red}Nomor Yang Anda Masukkan Salah!${off}"
+echo -e " ${BIRed}Nomor Yang Anda Masukkan Salah!${NC}"
 ;;
 esac
-read -n 1 -s -r -p "Press any key to back on menu"
+echo ""
+echo -e "${BIRed} ════════════════════════════════════════════════════════════${NC}"
+read -n 1 -s -r -p " Press any key to back on menu"
 
 menu

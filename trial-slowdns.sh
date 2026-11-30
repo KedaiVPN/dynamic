@@ -14,6 +14,12 @@ export PURPLE='\033[0;35m'
 export CYAN='\033[0;36m'
 export LIGHT='\033[0;37m'
 export NC='\033[0m'
+BIRed='\033[1;91m'
+BIGreen='\033[1;92m'
+BIYellow='\033[1;93m'
+BICyan='\033[1;96m'
+BIWhite='\033[1;97m'
+UWhite='\033[4;37m'
 export EROR="[${RED} EROR ${NC}]"
 
 # Root Checking
@@ -74,9 +80,9 @@ rand_suffix=$(head /dev/urandom | tr -dc A-Za-z0-9 | head -c 3)
 user="trialDNS${rand_suffix}"
 pass=$(head /dev/urandom | tr -dc A-Za-z0-9 | head -c 4)
 
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-echo -e "\E[0;41;36m      Trial SlowDNS Account        \E[0m"
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
+echo -e "${BIRed} ╔══════════════════════════════════════════════════════════╗${NC}"
+echo -e "${BIRed} ║                 ${BIWhite}${UWhite}> TRIAL SLOWDNS ACCOUNT <${NC}                ${BIRed}║${NC}"
+echo -e "${BIRed} ╚══════════════════════════════════════════════════════════╝${NC}"
 read -p "Masa Aktif (Menit): " masa_aktif_menit
 if [[ -z "$masa_aktif_menit" || ! "$masa_aktif_menit" =~ ^[0-9]+$ ]]; then
     masa_aktif_menit=30
@@ -153,32 +159,32 @@ vmess_link="vmess://$(echo -n "$vmess_json" | base64 -w 0)"
 vless_link="vless://${uuid}@${domain}:80?type=ws&encryption=none&security=none&host=${domain}&path=${VLESS_WS_PATH}#SLOWDNS_VLESS_${user}"
 
 clear && printf '\033[3J'
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m" | tee -a /etc/log-create-user.log
-echo -e "\E[0;41;36m     TRIAL SLOWDNS ALL-IN-ONE      \E[0m" | tee -a /etc/log-create-user.log
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m" | tee -a /etc/log-create-user.log
-echo -e "Username       : $user" | tee -a /etc/log-create-user.log
-echo -e "Password       : $pass" | tee -a /etc/log-create-user.log
-echo -e "Expired On     : $masa_aktif_menit Menit" | tee -a /etc/log-create-user.log
-echo -e "Limit Login    : 1 Device" | tee -a /etc/log-create-user.log
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m" | tee -a /etc/log-create-user.log
-echo -e "\E[1;33mSLOWDNS SETTINGS\E[0m" | tee -a /etc/log-create-user.log
-echo -e "Nameserver     : $ns_domain" | tee -a /etc/log-create-user.log
-echo -e "Public Key     : $pubkey" | tee -a /etc/log-create-user.log
-echo -e "DNS Resolver   : $dns_resolver" | tee -a /etc/log-create-user.log
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m" | tee -a /etc/log-create-user.log
-echo -e "\E[1;33mSSH SLOWDNS\E[0m" | tee -a /etc/log-create-user.log
-echo -e "Host / IP      : $domain" | tee -a /etc/log-create-user.log
-echo -e "Port OpenSSH   : $opensh" | tee -a /etc/log-create-user.log
-echo -e "Port Dropbear  : $db" | tee -a /etc/log-create-user.log
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m" | tee -a /etc/log-create-user.log
-echo -e "\E[1;33mVMESS SLOWDNS (Port 80 Non-TLS)\E[0m" | tee -a /etc/log-create-user.log
-echo -e "Path           : ${VMESS_WS_PATH}" | tee -a /etc/log-create-user.log
-echo -e "Link VMess     : ${vmess_link}" | tee -a /etc/log-create-user.log
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m" | tee -a /etc/log-create-user.log
-echo -e "\E[1;33mVLESS SLOWDNS (Port 80 Non-TLS)\E[0m" | tee -a /etc/log-create-user.log
-echo -e "Path           : ${VLESS_WS_PATH}" | tee -a /etc/log-create-user.log
-echo -e "Link VLess     : ${vless_link}" | tee -a /etc/log-create-user.log
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m" | tee -a /etc/log-create-user.log
+echo -e "${BIRed} ╔══════════════════════════════════════════════════════════╗${NC}" | tee -a /etc/log-create-user.log
+echo -e "${BIRed} ║               ${BIWhite}${UWhite}> TRIAL SLOWDNS ALL-IN-ONE <${NC}               ${BIRed}║${NC}" | tee -a /etc/log-create-user.log
+echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Username       : ${BIWhite}$user${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Password       : ${BIWhite}$pass${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Expired On     : ${BIGreen}$masa_aktif_menit Menit${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Limit Login    : ${BICyan}1 Device${NC}" | tee -a /etc/log-create-user.log
+echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}SLOWDNS SETTINGS${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Nameserver     : ${BIWhite}$ns_domain${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Public Key     : ${BICyan}$pubkey${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}DNS Resolver   : ${BIWhite}$dns_resolver${NC}" | tee -a /etc/log-create-user.log
+echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}SSH SLOWDNS${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Host / IP      : ${BIWhite}$domain${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Port OpenSSH   : ${BICyan}$opensh${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Port Dropbear  : ${BICyan}$db${NC}" | tee -a /etc/log-create-user.log
+echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}VMESS SLOWDNS (Port 80 Non-TLS)${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Path           : ${BICyan}${VMESS_WS_PATH}${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Link VMess     : ${BICyan}${vmess_link}${NC}" | tee -a /etc/log-create-user.log
+echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}VLESS SLOWDNS (Port 80 Non-TLS)${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Path           : ${BICyan}${VLESS_WS_PATH}${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Link VLess     : ${BICyan}${vless_link}${NC}" | tee -a /etc/log-create-user.log
+echo -e "${BIRed} ╚══════════════════════════════════════════════════════════╝${NC}" | tee -a /etc/log-create-user.log
 echo "" | tee -a /etc/log-create-user.log
-read -n 1 -s -r -p "Press any key to back on menu"
+read -n 1 -s -r -p " Press any key to back on menu"
 menu

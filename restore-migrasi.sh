@@ -1,20 +1,29 @@
 #!/bin/bash
+BIRed='\033[1;91m'
+BIGreen='\033[1;92m'
+BIYellow='\033[1;93m'
+BICyan='\033[1;96m'
+BIWhite='\033[1;97m'
+UWhite='\033[4;37m'
+NC='\033[0m'
 clear && printf '\033[3J'
 
 # Warn the user and ask for credentials
-echo -e "\E[44;1;39m      RESTORE DATA MIGRASI VPN/SSH      \E[0m"
-echo -e "Script ini akan mengunduh file data migrasi (.txt) dari Telegram Bot"
-echo -e "dan memasukkan semua akun ke VPS ini (menimpa jika sudah ada)."
+echo -e "${BIRed} ╔══════════════════════════════════════════════════════════╗${NC}"
+echo -e "${BIRed} ║            ${BIWhite}${UWhite}> RESTORE DATA MIGRASI VPN/SSH <${NC}              ${BIRed}║${NC}"
+echo -e "${BIRed} ╚══════════════════════════════════════════════════════════╝${NC}"
+echo -e " ${BIYellow}Script ini akan mengunduh file data migrasi (.txt) dari Telegram Bot${NC}"
+echo -e " ${BIYellow}dan memasukkan semua akun ke VPS ini (menimpa jika sudah ada).${NC}"
 echo ""
-read -p "Masukkan Bot Token Telegram : " BOT_TOKEN
+read -p " Masukkan Bot Token Telegram : " BOT_TOKEN
 if [[ -z "$BOT_TOKEN" ]]; then
-    echo "Bot Token tidak boleh kosong!"
+    echo -e " ${BIRed}Bot Token tidak boleh kosong!${NC}"
     exit 1
 fi
 
-read -p "Masukkan File ID Telegram   : " FILE_ID
+read -p " Masukkan File ID Telegram   : " FILE_ID
 if [[ -z "$FILE_ID" ]]; then
-    echo "File ID tidak boleh kosong!"
+    echo -e " ${BIRed}File ID tidak boleh kosong!${NC}"
     exit 1
 fi
 

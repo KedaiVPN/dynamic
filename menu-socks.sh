@@ -71,13 +71,31 @@ export NETWORK_IFACE="$(ip route show to default | awk '{print $5}')"
 
 clear && printf '\033[3J'
 
+function _socks_ui_box_header() {
+    local title="$1"
+    local inner=58
+    local label="> ${title} <"
+    local len=${#label}
+    local left=$(( (inner - len) / 2 ))
+    local right=$(( inner - len - left ))
+    echo -e "${BIRed} ╔══════════════════════════════════════════════════════════╗${NC}"
+    printf "${BIRed} ║%*s${BIWhite}${UWhite}%s${NC}%*s${BIRed}║${NC}\n" "$left" "" "$label" "$right" ""
+    echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}"
+}
+
+function _socks_ui_box_footer() {
+    echo -e "${BIRed} ╚══════════════════════════════════════════════════════════╝${NC}"
+}
+
+function _socks_ui_divider() {
+    echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}"
+}
+
 function cekws() {
 clear && printf '\033[3J'
 echo -n > /tmp/other.txt
 data=( `cat /etc/xray/config.json | grep '###' | cut -d ' ' -f 2 | sort | uniq`);
-echo "-------------------------------";
-echo "-----=[ XRAY User Login ]=-----";
-echo "-------------------------------";
+_socks_ui_box_header "XRAY USER LOGIN"
 for akun in "${data[@]}"
 do
 if [[ -z "$akun" ]]; then
@@ -102,17 +120,17 @@ echo > /dev/null
 else
 jum2=$(cat /tmp/ipxray.txt | nl)
 lastlogin=$(cat /var/log/xray/access.log | grep -w "$akun" | tail -n 500 | cut -d " " -f 2 | tail -1)
-echo -e "user :${GREEN} ${akun} ${NC}
-${RED}Online Jam ${NC}: ${lastlogin} wib";
-echo -e "$jum2";
-echo "-------------------------------"
+echo -e " ${BIYellow}User       : ${BIGreen}${akun}${NC}"
+echo -e " ${BIYellow}Online Jam : ${BICyan}${lastlogin} wib${NC}"
+echo -e "${BIWhite}$jum2${NC}"
+_socks_ui_divider
 fi
 rm -rf /tmp/ipxray.txt
 done
 rm -rf /tmp/other.txt
-
+_socks_ui_box_footer
 echo ""
-read -n 1 -s -r -p "Press any key to back on menu"
+read -n 1 -s -r -p " Press any key to back on menu"
 menu
 }
 function renewws(){
@@ -120,32 +138,28 @@ clear && printf '\033[3J'
 NUMBER_OF_CLIENTS=$(grep -c -E "^### " "/etc/xray/config.json")
 	if [[ ${NUMBER_OF_CLIENTS} == '0' ]]; then
 		clear && printf '\033[3J'
-        echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-        echo -e "\\E[0;41;36m            Renew Socks             \E[0m"
-        echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
+        _socks_ui_box_header "RENEW SOCKS"
 		echo ""
-		echo "You have no existing clients!"
+		echo -e " ${BIRed}You have no existing clients!${NC}"
 		echo ""
-		echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
+		_socks_ui_box_footer
         echo ""
-        read -n 1 -s -r -p "Press any key to back on menu"
+        read -n 1 -s -r -p " Press any key to back on menu"
         menu
 	fi
 
 	clear && printf '\033[3J'
-	echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-    echo -e "\\E[0;41;36m            Renew Socks             \E[0m"
-    echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
+	_socks_ui_box_header "RENEW SOCKS"
     echo ""
   	grep -E "^### " "/etc/xray/config.json" | cut -d ' ' -f 2-3 | column -t | sort | uniq
     echo ""
-    red "tap enter to go back"
-    echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-	read -rp "Input Username : " user
+    echo -e " ${BIYellow}Tap enter to go back${NC}"
+    _socks_ui_box_footer
+	read -rp " Input Username : " user
     if [ -z $user ]; then
     menu
     else
-    read -p "Expired (days): " masaaktif
+    read -p " Expired (days): " masaaktif
     exp=$(grep -wE "^### $user" "/etc/xray/config.json" | cut -d ' ' -f 3 | sort | uniq)
     now=$(date +%Y-%m-%d)
     d1=$(date -d "$exp" +%s)
@@ -156,16 +170,14 @@ NUMBER_OF_CLIENTS=$(grep -c -E "^### " "/etc/xray/config.json")
     sed -i "/### $user/c\### $user $exp4" /etc/xray/config.json
     systemctl restart xray > /dev/null 2>&1
     clear && printf '\033[3J'
-    echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-    echo " Socks  Account Was Successfully Renewed"
-    echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
+    _socks_ui_box_header "SOCKS RENEWED"
     echo ""
-    echo " Client Name : $user"
-    echo " Expired On  : $exp4"
+    echo -e " ${BIYellow}Client Name : ${BIWhite}$user${NC}"
+    echo -e " ${BIYellow}Expired On  : ${BIGreen}$exp4${NC}"
     echo ""
-    echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
+    _socks_ui_box_footer
     echo ""
-    read -n 1 -s -r -p "Press any key to back on menu"
+    read -n 1 -s -r -p " Press any key to back on menu"
     menu
   fi
 }
@@ -174,22 +186,23 @@ clear && printf '\033[3J'
 NUMBER_OF_CLIENTS=$(grep -c -E "^#ssg " "/etc/xray/config.json")
 	if [[ ${NUMBER_OF_CLIENTS} == '0' ]]; then
 		echo ""
-		echo "You have no existing clients!"
+		echo -e " ${BIRed}You have no existing clients!${NC}"
 		exit 1
 	fi
 
 	clear && printf '\033[3J'
-	echo ""
-	echo " Select the existing client you want to remove"
-	echo " Press CTRL+C to return"
-	echo " ==============================="
-	echo "     No  Expired   User"
+	_socks_ui_box_header "DELETE SOCKS"
+	echo -e " ${BIYellow}Select the existing client you want to remove${NC}"
+	echo -e " ${BIYellow}Press CTRL+C to return${NC}"
+	_socks_ui_divider
+	echo -e " ${BIYellow}    No  Expired   User${NC}"
 	grep -E "^#ssg " "/etc/xray/config.json" | cut -d ' ' -f 2-3 | nl -s ') '
+	_socks_ui_box_footer
 	until [[ ${CLIENT_NUMBER} -ge 1 && ${CLIENT_NUMBER} -le ${NUMBER_OF_CLIENTS} ]]; do
 		if [[ ${CLIENT_NUMBER} == '1' ]]; then
-			read -rp "Select one client [1]: " CLIENT_NUMBER
+			read -rp " Select one client [1]: " CLIENT_NUMBER
 		else
-			read -rp "Select one client [1-${NUMBER_OF_CLIENTS}]: " CLIENT_NUMBER
+			read -rp " Select one client [1-${NUMBER_OF_CLIENTS}]: " CLIENT_NUMBER
 		fi
 	done
 user=$(grep -E "^#ssg " "/etc/xray/config.json" | cut -d ' ' -f 2 | sed -n "${CLIENT_NUMBER}"p)
@@ -199,38 +212,36 @@ sed -i "/^#ss $user $exp/,/^},{/d" /etc/xray/config.json
 rm -f /etc/xray/vmess-$user-tls.json /etc/xray/vmess-$user-nontls.json
 systemctl restart xray.service
 clear && printf '\033[3J'
+_socks_ui_box_header "SOCKS DELETED"
 echo ""
-echo "==============================="
-echo "  XRAYS/Socks Account Deleted  "
-echo "==============================="
-echo "Username  : $user"
-echo "Expired   : $exp"
-echo "==============================="
-echo "Script Mod By Kedai SSH"
+echo -e " ${BIYellow}Username  : ${BIWhite}$user${NC}"
+echo -e " ${BIYellow}Expired   : ${BIGreen}$exp${NC}"
+echo ""
+_socks_ui_box_footer
     echo ""
-    read -n 1 -s -r -p "Press any key to back on menu"
+    read -n 1 -s -r -p " Press any key to back on menu"
     
     menu
 }
 clear && printf '\033[3J'
-echo -e "${BICyan} ┌─────────────────────────────────────────────────────┐${NC}"
-echo -e "       ${BIWhite}${UWhite}Socks ${NC}"
-echo -e ""
-echo -e "     ${BICyan}[${BIWhite}1${BICyan}] Add Account Socks      "
-echo -e "     ${BICyan}[${BIWhite}2${BICyan}] Delete Account Socks      "
-echo -e "     ${BICyan}[${BIWhite}3${BICyan}] Renew Account Socks      "
-echo -e "     ${BICyan}[${BIWhite}4${BICyan}] Check User XRAY     "
-echo -e " ${BICyan}└─────────────────────────────────────────────────────┘${NC}"
+echo -e "${BIRed} ╔══════════════════════════════════════════════════════════╗${NC}"
+echo -e "${BIRed} ║                      ${BIWhite}${UWhite}> SOCKS MENU <${NC}                      ${BIRed}║${NC}"
+echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}"
+echo -e "${BIRed} ║   ${BIRed}[${BIWhite}01${BIRed}]${BIWhite} Add Account Socks                                 ${BIRed}║${NC}"
+echo -e "${BIRed} ║   ${BIRed}[${BIWhite}02${BIRed}]${BIWhite} Delete Account Socks                              ${BIRed}║${NC}"
+echo -e "${BIRed} ║   ${BIRed}[${BIWhite}03${BIRed}]${BIWhite} Renew Account Socks                               ${BIRed}║${NC}"
+echo -e "${BIRed} ║   ${BIRed}[${BIWhite}04${BIRed}]${BIWhite} Check User XRAY                                   ${BIRed}║${NC}"
+echo -e "${BIRed} ╚══════════════════════════════════════════════════════════╝${NC}"
 echo -e "     ${BIYellow}Press x or [ Ctrl+C ] • To-${BIWhite}Exit${NC}"
 echo ""
 read -p " Select menu : " opt
 echo -e ""
 case $opt in
-1) clear && printf '\033[3J' ; add-socks ;;
-2) clear && printf '\033[3J' ; delws ;;
-3) clear && printf '\033[3J' ; renewws;;
-4) clear && printf '\033[3J' ; cekws ;;
+1|01) clear && printf '\033[3J' ; add-socks ;;
+2|02) clear && printf '\033[3J' ; delws ;;
+3|03) clear && printf '\033[3J' ; renewws;;
+4|04) clear && printf '\033[3J' ; cekws ;;
 0) clear && printf '\033[3J' ; menu ;;
-x) exit ;;
-*) echo -e "" ; echo "Press any key to back on menu" ; sleep 1 ; menu ;;
+x|X) exit ;;
+*) echo -e " ${BIRed}Invalid option.${NC}" ; sleep 1 ; menu ;;
 esac

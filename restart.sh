@@ -67,27 +67,38 @@ export IP=$( curl -s https://ipinfo.io/ip/ )
 export NETWORK_IFACE="$(ip route show to default | awk '{print $5}')"
 
 clear && printf '\033[3J'
+echo -e "${BIRed} ╔══════════════════════════════════════════════════════════╗${NC}"
+echo -e "${BIRed} ║                   ${BIWhite}${UWhite}> RESTART SERVICES <${NC}                   ${BIRed}║${NC}"
+echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}"
+echo -e "${BIRed} ║   ${BIRed}[${BIWhite}01${BIRed}]${BIWhite} Restart All Services                              ${BIRed}║${NC}"
+echo -e "${BIRed} ║   ${BIRed}[${BIWhite}02${BIRed}]${BIWhite} Restart OpenSSH                                   ${BIRed}║${NC}"
+echo -e "${BIRed} ║   ${BIRed}[${BIWhite}03${BIRed}]${BIWhite} Restart Dropbear                                  ${BIRed}║${NC}"
+echo -e "${BIRed} ║   ${BIRed}[${BIWhite}04${BIRed}]${BIWhite} Restart Stunnel5                                  ${BIRed}║${NC}"
+echo -e "${BIRed} ║   ${BIRed}[${BIWhite}05${BIRed}]${BIWhite} Restart Nginx                                     ${BIRed}║${NC}"
+echo -e "${BIRed} ║   ${BIRed}[${BIWhite}06${BIRed}]${BIWhite} Restart Badvpn                                    ${BIRed}║${NC}"
+echo -e "${BIRed} ║   ${BIRed}[${BIWhite}07${BIRed}]${BIWhite} Restart HAProxy                                   ${BIRed}║${NC}"
+echo -e "${BIRed} ║   ${BIRed}[${BIWhite}08${BIRed}]${BIWhite} Restart SlowDNS                                   ${BIRed}║${NC}"
+echo -e "${BIRed} ║   ${BIRed}[${BIWhite} x${BIRed}]${BIWhite} Back To Menu                                      ${BIRed}║${NC}"
+echo -e "${BIRed} ╚══════════════════════════════════════════════════════════╝${NC}"
+echo -e "     ${BIYellow}Press x or [ Ctrl+C ] • To-${BIWhite}Exit${NC}"
+echo ""
+read -p " Select From Options [1-8 or x] : " Restart
 echo -e ""
-echo -e "======================================"
-echo -e ""
-echo -e ""
-echo -e "    [1] Restart All Services"
-echo -e "    [2] Restart OpenSSH"
-echo -e "    [3] Restart Dropbear"
-echo -e "    [4] Restart Stunnel5"
-echo -e "    [5] Restart Nginx"
-echo -e "    [6] Restart Badvpn"
-echo -e "    [7] Restart HAProxy"
-echo -e "    [8] Restart SlowDNS"
-echo -e "    [x] Menu"
-echo -e ""
-read -p "    Select From Options [1-8 or x] :  " Restart
-echo -e ""
-echo -e "======================================"
 sleep 1
 clear && printf '\033[3J'
+_restart_msg() {
+    local msg="$1"
+    local color="${2:-$BIGreen}"
+    local pad=$((58 - ${#msg}))
+    local left=$((pad / 2))
+    local right=$((pad - left))
+    echo ""
+    echo -e "${BIRed} ╔══════════════════════════════════════════════════════════╗${NC}"
+    printf "${BIRed} ║%*s${color}%s${NC}%*s${BIRed}║${NC}\n" "$left" "" "$msg" "$right" ""
+    echo -e "${BIRed} ╚══════════════════════════════════════════════════════════╝${NC}"
+}
 case $Restart in
-                1)
+                1|01)
                 clear && printf '\033[3J'
                 #systemctl restart ws-dropbear.service >/dev/null 2>&1
                 systemctl restart ws-stunnel.service >/dev/null 2>&1
@@ -119,58 +130,33 @@ case $Restart in
                     screen -dmS badvpn badvpn-udpgw --listen-addr 127.0.0.1:7200 --max-clients 1000 --max-connections-for-client 1000 --client-socket-sndbuf 0 --loglevel warning
                     screen -dmS badvpn badvpn-udpgw --listen-addr 127.0.0.1:7300 --max-clients 1000 --max-connections-for-client 1000 --client-socket-sndbuf 0 --loglevel warning
                 fi
-                echo -e ""
-                echo -e "======================================"
-                echo -e ""
-                echo -e "          Service/s Restarted         "
-                echo -e ""
-                echo -e "======================================"
+                _restart_msg "Service/s Restarted" "${BIGreen}"
                 ;;
-                2)
+                2|02)
                 clear && printf '\033[3J'
                 /etc/init.d/ssh restart
-                echo -e ""
-                echo -e "======================================"
-                echo -e ""
-                echo -e "         SSH Service Restarted        "
-                echo -e ""
-                echo -e "======================================"
+                _restart_msg "SSH Service Restarted" "${BIGreen}"
                 ;;
-                3)
+                3|03)
                 clear && printf '\033[3J'
                 if [ -x /etc/init.d/dropbear ]; then
                     /etc/init.d/dropbear restart
                 else
                     systemctl restart dropbear
                 fi
-                echo -e ""
-                echo -e "======================================"
-                echo -e ""
-                echo -e "       Dropbear Service Restarted     "
-                echo -e ""
-                echo -e "======================================"
+                _restart_msg "Dropbear Service Restarted" "${BIGreen}"
                 ;;
-                4)
+                4|04)
                 clear && printf '\033[3J'
                 /etc/init.d/stunnel4 restart
-                echo -e ""
-                echo -e "======================================"
-                echo -e ""
-                echo -e "        Stunnel5 Service Restarted    "
-                echo -e ""
-                echo -e "======================================"
+                _restart_msg "Stunnel5 Service Restarted" "${BIGreen}"
                 ;;
-                5)
+                5|05)
                 clear && printf '\033[3J'
                 /etc/init.d/nginx restart
-                echo -e ""
-                echo -e "======================================"
-                echo -e ""
-                echo -e "         Nginx Service Restarted      "
-                echo -e ""
-                echo -e "======================================"
+                _restart_msg "Nginx Service Restarted" "${BIGreen}"
                 ;;
-                6)
+                6|06)
                 clear && printf '\033[3J'
                 if [ -f /etc/systemd/system/badvpn-udpgw@.service ]; then
                     systemctl restart badvpn-udpgw@7100 badvpn-udpgw@7200 badvpn-udpgw@7300 >/dev/null 2>&1
@@ -181,47 +167,28 @@ case $Restart in
                     screen -dmS badvpn badvpn-udpgw --listen-addr 127.0.0.1:7200 --max-clients 1000 --max-connections-for-client 1000 --client-socket-sndbuf 0 --loglevel warning
                     screen -dmS badvpn badvpn-udpgw --listen-addr 127.0.0.1:7300 --max-clients 1000 --max-connections-for-client 1000 --client-socket-sndbuf 0 --loglevel warning
                 fi
-                echo -e ""
-                echo -e "======================================"
-                echo -e ""
-                echo -e "    Badvpn  Badvpn Service Restarted  "
-                echo -e ""
-                echo -e "======================================"
+                _restart_msg "Badvpn Service Restarted" "${BIGreen}"
                 ;;
-                7)
+                7|07)
                 clear && printf '\033[3J'
                 systemctl restart haproxy >/dev/null 2>&1
-                echo -e ""
-                echo -e "======================================"
-                echo -e ""
-                echo -e "        HAProxy Service Restarted     "
-                echo -e ""
-                echo -e "======================================"
+                _restart_msg "HAProxy Service Restarted" "${BIGreen}"
                 ;;
-                8)
+                8|08)
                 clear && printf '\033[3J'
                 if systemctl is-active --quiet slowdns.service 2>/dev/null; then
                     systemctl restart slowdns.service >/dev/null 2>&1
-                    echo -e ""
-                    echo -e "======================================"
-                    echo -e ""
-                    echo -e "        SlowDNS Service Restarted     "
-                    echo -e ""
-                    echo -e "======================================"
+                    _restart_msg "SlowDNS Service Restarted" "${BIGreen}"
                 else
-                    echo -e ""
-                    echo -e "======================================"
-                    echo -e ""
-                    echo -e "      SlowDNS Service is Not Active   "
-                    echo -e ""
-                    echo -e "======================================"
+                    _restart_msg "SlowDNS Service is Not Active" "${BIRed}"
                 fi
                 ;;
-                x)
+                x|X)
                 clear && printf '\033[3J'
                 menu
                 ;;
         esac
-read -n 1 -s -r -p "Press any key to back on menu"
+echo ""
+read -n 1 -s -r -p " Press any key to back on menu"
 
 menu

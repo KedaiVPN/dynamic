@@ -70,32 +70,32 @@ export NETWORK_IFACE="$(ip route show to default | awk '{print $5}')"
 touch
 clear && printf '\033[3J'
 Green_font_prefix="\033[32m" && Red_font_prefix="\033[31m" && Green_background_prefix="\033[42;37m" && Red_background_prefix="\033[41;37m" && Font_color_suffix="\033[0m"
-Info="${Green_font_prefix}[ON]${Font_color_suffix}"
-Error="${Red_font_prefix}[OFF]${Font_color_suffix}"
-cek=$(cat /home/limit)
+Info="${BIGreen}[ON]${NC}"
+Error="${BIRed}[OFF]${NC}"
+cek=$(cat /home/limit 2>/dev/null)
 NIC=$(ip -o $ANU -4 route show to default | awk '{print $5}');
 function start () {
-echo -e "Limit Speed All Service"
-read -p "Set maximum download rate (in Kbps): " down
-read -p "Set maximum upload rate (in Kbps): " up
+echo -e " ${BIYellow}Limit Speed All Service${NC}"
+read -p " Set maximum download rate (in Kbps) : " down
+read -p " Set maximum upload rate (in Kbps)   : " up
 if [[ -z "$down" ]] && [[ -z "$up" ]]; then
 echo > /dev/null 2>&1
 else
-echo "Start Configuration"
+echo -e " ${BIYellow}Start Configuration...${NC}"
 sleep 0.5
 wondershaper -a $NIC -d $down -u $up > /dev/null 2>&1
 systemctl enable --now wondershaper.service
 echo "start" > /home/limit
-echo "Done"
+echo -e " ${BIGreen}Done${NC}"
 fi
 }
 function stop () {
 wondershaper -ca $NIC
 systemctl stop wondershaper.service
-echo "Stop Configuration"
+echo -e " ${BIYellow}Stop Configuration...${NC}"
 sleep 0.5
 echo > /home/limit
-echo "Done"
+echo -e " ${BIGreen}Done${NC}"
 }
 if [[ "$cek" = "start" ]]; then
 sts="${Info}"
@@ -103,20 +103,26 @@ else
 sts="${Error}"
 fi
 clear && printf '\033[3J'
-echo -e " =============================="
-echo -e "     Limit Bandwidth Speed         "
-echo -e " =============================="
-echo -e " Status $sts"
-echo -e "  1. Start Limit"
-echo -e "  2. Stop Limit"
-echo -e " Press CTRL+C to return"
-read -rp " Please Enter The Correct Number : " -e num
-if [[ "$num" = "1" ]]; then
+echo -e "${BIRed} ╔══════════════════════════════════════════════════════════╗${NC}"
+echo -e "${BIRed} ║                 ${BIWhite}${UWhite}> LIMIT BANDWIDTH SPEED <${NC}                ${BIRed}║${NC}"
+echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}"
+echo -e " ${BIYellow}Status : $sts"
+echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}"
+echo -e "${BIRed} ║   ${BIRed}[${BIWhite}01${BIRed}]${BIWhite} Start Limit                                       ${BIRed}║${NC}"
+echo -e "${BIRed} ║   ${BIRed}[${BIWhite}02${BIRed}]${BIWhite} Stop Limit                                        ${BIRed}║${NC}"
+echo -e "${BIRed} ║   ${BIRed}[${BIWhite} x${BIRed}]${BIWhite} Back To Menu                                      ${BIRed}║${NC}"
+echo -e "${BIRed} ╚══════════════════════════════════════════════════════════╝${NC}"
+echo -e "     ${BIYellow}Press x or [ Ctrl+C ] • To-${BIWhite}Exit${NC}"
+echo ""
+read -rp " Select menu : " -e num
+if [[ "$num" = "1" || "$num" = "01" ]]; then
 start
-elif [[ "$num" = "2" ]]; then
+elif [[ "$num" = "2" || "$num" = "02" ]]; then
 stop
+elif [[ "$num" = "x" || "$num" = "X" ]]; then
+menu
 else
 clear && printf '\033[3J'
-echo " You Entered The Wrong Number"
+echo -e " ${BIRed}You Entered The Wrong Number${NC}"
 menu
 fi

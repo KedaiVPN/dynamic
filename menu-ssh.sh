@@ -91,13 +91,31 @@ function format_ssh_exp() {
     chage -l "$akun" 2>/dev/null | grep "Account expires" | awk -F": " '{print $2}'
 }
 
+function _ssh_ui_box_header() {
+    local title="$1"
+    local inner=58
+    local label="> ${title} <"
+    local len=${#label}
+    local left=$(( (inner - len) / 2 ))
+    local right=$(( inner - len - left ))
+    echo -e "${BIRed} ╔══════════════════════════════════════════════════════════╗${NC}"
+    printf "${BIRed} ║%*s${BIWhite}${UWhite}%s${NC}%*s${BIRed}║${NC}\n" "$left" "" "$label" "$right" ""
+    echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}"
+}
+
+function _ssh_ui_box_footer() {
+    echo -e "${BIRed} ╚══════════════════════════════════════════════════════════╝${NC}"
+}
+
+function _ssh_ui_divider() {
+    echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}"
+}
+
 function del(){
 clear && printf '\033[3J'
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-echo -e "\E[0;41;36m               DELETE USER                \E[0m"
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-echo "USERNAME          EXP DATE          STATUS"
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
+_ssh_ui_box_header "DELETE USER SSH"
+echo -e " ${BIYellow}USERNAME          EXP DATE          STATUS${NC}"
+_ssh_ui_divider
 while read expired
 do
 AKUN="$(echo $expired | cut -d: -f1)"
@@ -106,22 +124,22 @@ exp="$(format_ssh_exp "$AKUN")"
 status="$(passwd -S $AKUN | awk '{print $2}' )"
 if [[ $ID -ge 1000 ]]; then
 if [[ "$status" = "L" ]]; then
-printf "%-17s %2s %-17s %2s \n" "$AKUN" "$exp     " "LOCKED${NORMAL}"
+printf " ${BIWhite}%-17s${NC} ${BIYellow}%-17s${NC} ${BIRed}%s${NC}\n" "$AKUN" "$exp" "LOCKED"
 else
-printf "%-17s %2s %-17s %2s \n" "$AKUN" "$exp     " "UNLOCKED${NORMAL}"
+printf " ${BIWhite}%-17s${NC} ${BIYellow}%-17s${NC} ${BIGreen}%s${NC}\n" "$AKUN" "$exp" "UNLOCKED"
 fi
 fi
 done < /etc/passwd
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
+_ssh_ui_box_footer
 echo ""
-read -p "Username SSH to Delete : " Pengguna
+read -p " Username SSH to Delete : " Pengguna
 
 if [[ -z "$Pengguna" ]]; then
-        echo -e "${EROR} Username tidak boleh kosong."
+        echo -e " ${BIRed}Username tidak boleh kosong.${NC}"
 elif getent passwd "$Pengguna" > /dev/null 2>&1; then
         target_uid=$(id -u "$Pengguna" 2>/dev/null || echo 0)
         if [[ "$target_uid" -lt 1000 || "$Pengguna" == "nobody" ]]; then
-                echo -e "${EROR} Refusing to delete system user $Pengguna."
+                echo -e " ${BIRed}Refusing to delete system user $Pengguna.${NC}"
         else
                 loginctl terminate-user "$Pengguna" >/dev/null 2>&1 || true
                 for _pid in $(ps -u "$Pengguna" -o pid= 2>/dev/null); do kill -9 "$_pid" >/dev/null 2>&1 || true; done
@@ -131,27 +149,25 @@ elif getent passwd "$Pengguna" > /dev/null 2>&1; then
                         sed -i "/^$Pengguna ssh /d" /etc/expired-users.db 2>/dev/null || true
                         sed -i "/^$Pengguna /d" /etc/ssh/limit-user.conf 2>/dev/null || true
                         rm -f "/tmp/lock-$Pengguna" "/run/ssh-autokill/$Pengguna.unlock" "/run/ssh-autokill/$Pengguna.warn" 2>/dev/null || true
-                        echo -e "User $Pengguna was removed."
+                        echo -e " ${BIGreen}User $Pengguna was removed.${NC}"
                 else
-                        echo -e "${EROR} Gagal menghapus user $Pengguna (masih ada di /etc/passwd)."
+                        echo -e " ${BIRed}Gagal menghapus user $Pengguna (masih ada di /etc/passwd).${NC}"
                 fi
         fi
 else
-        echo -e "Failure: User $Pengguna Not Exist."
+        echo -e " ${BIRed}Failure: User $Pengguna Not Exist.${NC}"
 fi
 
-read -n 1 -s -r -p "Press any key to back on menu"
+read -n 1 -s -r -p " Press any key to back on menu"
 
 menu
 }
 function autodel(){
 clear && printf '\033[3J'
                hariini=`date +%d-%m-%Y`
-               echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-               echo -e "\E[0;41;36m               AUTO DELETE                \E[0m"
-               echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"  
-               echo "Thank you for removing the EXPIRED USERS"
-               echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"  
+               _ssh_ui_box_header "AUTO DELETE EXPIRED"
+               echo -e " ${BIYellow}Removing EXPIRED USERS...${NC}"
+               _ssh_ui_divider
                cat /etc/shadow | cut -d: -f1,8 | sed /:$/d > /tmp/expirelist.txt
                totalaccounts=`cat /tmp/expirelist.txt | wc -l`
                for((i=1; i<=$totalaccounts; i++ ))
@@ -191,50 +207,44 @@ clear && printf '\033[3J'
                fi
                done
                echo " "
-               echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"  
+               _ssh_ui_box_footer
                
-               read -n 1 -s -r -p "Press any key to back on menu"
+               read -n 1 -s -r -p " Press any key to back on menu"
                menu
         
 }
 function ceklim(){
 clear && printf '\033[3J'
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-echo -e "\E[0;41;36m         CHECK USER MULTI SSH        \E[0m"
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
+_ssh_ui_box_header "CHECK USER MULTI SSH"
 ssh_log="/root/log-limit.txt"
 if [ -s "$ssh_log" ]; then
-echo "User Who Violate The Maximum Limit";
-echo "Time - Username - Violation / Status (IPs)"
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
+echo -e " ${BIYellow}User Who Violate The Maximum Limit${NC}"
+echo -e " ${BIYellow}Time - Username - Violation / Status (IPs)${NC}"
+_ssh_ui_divider
 # Legacy versions mixed Xray bandwidth events into this file. Display only
 # the SSH multi-login format so old records cannot pollute this SSH submenu.
 ssh_records=$(awk '/^[0-9]{4}-[0-9]{2}-[0-9]{2} .* - .* - ([0-9]+ IPs \(Limit: [0-9]+\) - (LOCKED|WARN)( \(.*\))?|UNLOCKED( \(.*\))?)$/' "$ssh_log")
 if [ -n "$ssh_records" ]; then
     printf '%s\n' "$ssh_records"
 else
-    echo " No user has committed a SSH multi-login violation"
+    echo -e " ${BIGreen}No user has committed a SSH multi-login violation${NC}"
 fi
 else
-echo " No user has committed a violation"
-echo " "
-echo " or"
-echo " "
-echo " The user-limit script not been executed."
+echo -e " ${BIGreen}No user has committed a violation${NC}"
+echo -e " ${BIYellow}or the user-limit script has not been executed.${NC}"
 fi
+_ssh_ui_box_footer
 echo " ";
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-echo " ";
-read -n 1 -s -r -p "Press any key to back on menu"
+read -n 1 -s -r -p " Press any key to back on menu"
 menu
 }
 function cek(){
 clear && printf '\033[3J'
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-echo -e "\E[0;41;36m          User SSH Login           \E[0m"
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-printf "%-15s | %s\n" "Username" "IP Address"
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
+echo -e "${BIRed} ╔══════════════════════════════════════════════════════════╗${NC}"
+echo -e "${BIRed} ║                     ${BIWhite}${UWhite}> USER SSH LOGIN <${NC}                     ${BIRed}║${NC}"
+echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}"
+printf " ${BIYellow}%-15s | %s${NC}\n" "Username" "IP Address"
+echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}"
 
 # --- Logic: Inbound SSH/Dropbear Sockets + Process Owner + WS Real-IP Map ---
 local ws_log_file="${WS_LOG_FILE:-/var/log/ws-stunnel.log}"
@@ -390,51 +400,49 @@ if [ ${#LOGIN_ENTRIES[@]} -gt 0 ]; then
         printf "%-15s | %s\n" "$user" "$ip"
     done
 else
-    echo " No active SSH user login"
+    echo -e " ${BIYellow}No active SSH user login${NC}"
 fi
 
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
+echo -e "${BIRed} ╚══════════════════════════════════════════════════════════╝${NC}"
 
 if [ -f "/etc/openvpn/server/openvpn-tcp.log" ]; then
         echo " "
-        echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-        echo -e "\E[0;41;36m          OpenVPN TCP User Login         \E[0m"
-        echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-        echo "Username  |  IP Address  |  Connected Since";
-        echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
+        echo -e "${BIRed} ╔══════════════════════════════════════════════════════════╗${NC}"
+        echo -e "${BIRed} ║                  ${BIWhite}${UWhite}> OPENVPN TCP USER LOGIN <${NC}               ${BIRed}║${NC}"
+        echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}"
+        echo -e " ${BIYellow}Username  |  IP Address  |  Connected Since${NC}"
+        echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}"
         cat /etc/openvpn/server/openvpn-tcp.log | grep -w "^CLIENT_LIST" | cut -d ',' -f 2,3,8 | sed -e 's/,/      /g' > /tmp/vpn-login-tcp.txt
         cat /tmp/vpn-login-tcp.txt
+        echo -e "${BIRed} ╚══════════════════════════════════════════════════════════╝${NC}"
 fi
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
 
 if [ -f "/etc/openvpn/server/openvpn-udp.log" ]; then
         echo " "
-        echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-        echo -e "\E[0;41;36m          OpenVPN UDP User Login         \E[0m"
-        echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-        echo "Username  |  IP Address  |  Connected Since";
-        echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
+        echo -e "${BIRed} ╔══════════════════════════════════════════════════════════╗${NC}"
+        echo -e "${BIRed} ║                  ${BIWhite}${UWhite}> OPENVPN UDP USER LOGIN <${NC}               ${BIRed}║${NC}"
+        echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}"
+        echo -e " ${BIYellow}Username  |  IP Address  |  Connected Since${NC}"
+        echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}"
         cat /etc/openvpn/server/openvpn-udp.log | grep -w "^CLIENT_LIST" | cut -d ',' -f 2,3,8 | sed -e 's/,/      /g' > /tmp/vpn-login-udp.txt
         cat /tmp/vpn-login-udp.txt
+        echo -e "${BIRed} ╚══════════════════════════════════════════════════════════╝${NC}"
 fi
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
 echo "";
 
 rm -f /tmp/login-db-pid.txt
 rm -f /tmp/login-db.txt
 rm -f /tmp/vpn-login-tcp.txt
 rm -f /tmp/vpn-login-udp.txt
-read -n 1 -s -r -p "Press any key to back on menu"
+read -n 1 -s -r -p " Press any key to back on menu"
 
 menu
 }
 function member(){
 clear && printf '\033[3J'
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-echo -e "\E[0;41;36m                 MEMBER SSH               \E[0m"
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"      
-echo "USERNAME          EXP DATE          STATUS"
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
+_ssh_ui_box_header "MEMBER SSH"
+echo -e " ${BIYellow}USERNAME          EXP DATE          STATUS${NC}"
+_ssh_ui_divider
 while read expired
 do
 AKUN="$(echo $expired | cut -d: -f1)"
@@ -443,27 +451,24 @@ exp="$(format_ssh_exp "$AKUN")"
 status="$(passwd -S $AKUN | awk '{print $2}' )"
 if [[ $ID -ge 1000 ]]; then
 if [[ "$status" = "L" ]]; then
-printf "%-17s %2s %-17s %2s \n" "$AKUN" "$exp     " "LOCKED${NORMAL}"
+printf " ${BIWhite}%-17s${NC} ${BIYellow}%-17s${NC} ${BIRed}%s${NC}\n" "$AKUN" "$exp" "LOCKED"
 else
-printf "%-17s %2s %-17s %2s \n" "$AKUN" "$exp     " "UNLOCKED${NORMAL}"
+printf " ${BIWhite}%-17s${NC} ${BIYellow}%-17s${NC} ${BIGreen}%s${NC}\n" "$AKUN" "$exp" "UNLOCKED"
 fi
 fi
 done < /etc/passwd
 JUMLAH="$(awk -F: '$3 >= 1000 && $1 != "nobody" {print $1}' /etc/passwd | wc -l)"
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-echo "Account number: $JUMLAH user"
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-read -n 1 -s -r -p "Press any key to back on menu"
+_ssh_ui_divider
+echo -e " ${BIWhite}Account number: $JUMLAH user${NC}"
+_ssh_ui_box_footer
+read -n 1 -s -r -p " Press any key to back on menu"
 menu
 }
 function renew(){
 clear && printf '\033[3J'
-clear && printf '\033[3J'
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-echo -e "\E[0;41;36m               RENEW  USER                \E[0m"
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-echo "USERNAME          EXP DATE          STATUS"
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
+_ssh_ui_box_header "RENEW USER SSH"
+echo -e " ${BIYellow}USERNAME          EXP DATE          STATUS${NC}"
+_ssh_ui_divider
 while read expired
 do
 AKUN="$(echo $expired | cut -d: -f1)"
@@ -472,18 +477,18 @@ exp="$(format_ssh_exp "$AKUN")"
 status="$(passwd -S $AKUN | awk '{print $2}' )"
 if [[ $ID -ge 1000 ]]; then
 if [[ "$status" = "L" ]]; then
-printf "%-17s %2s %-17s %2s \n" "$AKUN" "$exp     " "LOCKED${NORMAL}"
+printf " ${BIWhite}%-17s${NC} ${BIYellow}%-17s${NC} ${BIRed}%s${NC}\n" "$AKUN" "$exp" "LOCKED"
 else
-printf "%-17s %2s %-17s %2s \n" "$AKUN" "$exp     " "UNLOCKED${NORMAL}"
+printf " ${BIWhite}%-17s${NC} ${BIYellow}%-17s${NC} ${BIGreen}%s${NC}\n" "$AKUN" "$exp" "UNLOCKED"
 fi
 fi
 done < /etc/passwd
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
+_ssh_ui_box_footer
 echo
-read -p "Username : " User
+read -p " Username : " User
 egrep "^$User" /etc/passwd >/dev/null
 if [ $? -eq 0 ]; then
-read -p "Day Extend : " Days
+read -p " Day Extend : " Days
 Today=`date +%s`
 Days_Detailed=$(( $Days * 86400 ))
 Expire_On=$(($Today + $Days_Detailed))
@@ -494,33 +499,28 @@ usermod -e  $Expiration $User
 egrep "^$User" /etc/passwd >/dev/null
 echo -e "$Pass\n$Pass\n"|passwd $User &> /dev/null
 clear && printf '\033[3J'
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-echo -e "\E[0;41;36m               RENEW  USER                \E[0m"
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"  
+_ssh_ui_box_header "RENEW USER SSH"
 echo -e ""
-echo -e " Username : $User"
-echo -e " Days Added : $Days Days"
-echo -e " Expires on :  $Expiration_Display"
+echo -e " ${BIYellow}Username    : ${BIWhite}$User${NC}"
+echo -e " ${BIYellow}Days Added  : ${BICyan}$Days Days${NC}"
+echo -e " ${BIYellow}Expires on  : ${BIGreen}$Expiration_Display${NC}"
 echo -e ""
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
+_ssh_ui_box_footer
 else
 clear && printf '\033[3J'
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-echo -e "\E[0;41;36m               RENEW  USER                \E[0m"
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"  
+_ssh_ui_box_header "RENEW USER SSH"
 echo -e ""
-echo -e "   Username Doesnt Exist      "
+echo -e " ${BIRed}Username Doesnt Exist${NC}"
 echo -e ""
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
+_ssh_ui_box_footer
 fi
-read -n 1 -s -r -p "Press any key to back on menu"
+read -n 1 -s -r -p " Press any key to back on menu"
 menu
 }
 function autokill(){
 clear && printf '\033[3J'
-Green_font_prefix="\033[32m" && Red_font_prefix="\033[31m" && Green_background_prefix="\033[42;37m" && Red_background_prefix="\033[41;37m" && Font_color_suffix="\033[0m"
-Info="${Green_font_prefix}[ON]${Font_color_suffix}"
-Error="${Red_font_prefix}[OFF]${Font_color_suffix}"
+Info="${BIGreen}[ON]${NC}"
+Error="${BIRed}[OFF]${NC}"
 cek=$(grep -c -E "^# Autokill" /etc/cron.d/tendang)
 if [[ "$cek" = "1" ]]; then
 sts="${Info}"
@@ -528,23 +528,20 @@ else
 sts="${Error}"
 fi
 clear && printf '\033[3J'
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-echo -e "\E[44;1;39m             AUTOKILL SSH          \E[0m"
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-echo -e "Status Autokill : $sts        "
+_ssh_ui_box_header "AUTOKILL SSH"
+echo -e " ${BIYellow}Status Autokill : ${sts}"
+_ssh_ui_divider
+echo -e "${BIRed} ║   ${BIRed}[${BIWhite}01${BIRed}]${BIWhite} AutoKill After 5 Minutes                         ${BIRed}║${NC}"
+echo -e "${BIRed} ║   ${BIRed}[${BIWhite}02${BIRed}]${BIWhite} AutoKill After 10 Minutes                        ${BIRed}║${NC}"
+echo -e "${BIRed} ║   ${BIRed}[${BIWhite}03${BIRed}]${BIWhite} AutoKill After 15 Minutes                        ${BIRed}║${NC}"
+echo -e "${BIRed} ║   ${BIRed}[${BIWhite}04${BIRed}]${BIWhite} Turn Off AutoKill/MultiLogin                     ${BIRed}║${NC}"
+echo -e "${BIRed} ║   ${BIRed}[${BIWhite} x${BIRed}]${BIWhite} Menu                                             ${BIRed}║${NC}"
+_ssh_ui_box_footer
 echo -e ""
-echo -e "[1]  AutoKill After 5 Minutes"
-echo -e "[2]  AutoKill After 10 Minutes"
-echo -e "[3]  AutoKill After 15 Minutes"
-echo -e "[4]  Turn Off AutoKill/MultiLogin"
-echo -e "[x]  Menu"
-echo ""
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-echo -e ""
-read -p "Select From Options [1-4 or x] :  " AutoKill
+read -p " Select From Options [1-4 or x] : " AutoKill
 echo -e ""
 case $AutoKill in
-                1)
+                1|01)
                 echo -e ""
                 sleep 1
                 clear && printf '\033[3J'
@@ -554,16 +551,13 @@ case $AutoKill in
                 echo "5" > /etc/ssh/autokill-duration.conf
                 echo "* * * * *  root /usr/bin/tendang" >>/etc/cron.d/tendang && chmod 644 /etc/cron.d/tendang
                 echo "" > /root/log-limit.txt
-                echo -e ""
-                echo -e "======================================"
-                echo -e ""
-                echo -e "      AutoKill Lock      : 5 Minutes (Check: 5m)"      
-                echo -e ""
-                echo -e "======================================"
+                _ssh_ui_divider
+                echo -e " ${BIGreen}AutoKill Lock : ${BIWhite}5 Minutes ${BIYellow}(Check: 5m)${NC}"
+                _ssh_ui_divider
                 service cron reload >/dev/null 2>&1
-                service cron restart >/dev/null 2>&1                                                                 
+                service cron restart >/dev/null 2>&1
                 ;;
-                2)
+                2|02)
                 echo -e ""
                 sleep 1
                 clear && printf '\033[3J'
@@ -573,16 +567,13 @@ case $AutoKill in
                 echo "10" > /etc/ssh/autokill-duration.conf
                 echo "* * * * *  root /usr/bin/tendang" >>/etc/cron.d/tendang && chmod 644 /etc/cron.d/tendang
                 echo "" > /root/log-limit.txt
-                echo -e ""
-                echo -e "======================================"
-                echo -e ""
-                echo -e "      AutoKill Lock      : 10 Minutes (Check: 5m)"
-                echo -e ""
-                echo -e "======================================"
+                _ssh_ui_divider
+                echo -e " ${BIGreen}AutoKill Lock : ${BIWhite}10 Minutes ${BIYellow}(Check: 5m)${NC}"
+                _ssh_ui_divider
                 service cron reload >/dev/null 2>&1
                 service cron restart >/dev/null 2>&1
                 ;;
-                3)
+                3|03)
                 echo -e ""
                 sleep 1
                 clear && printf '\033[3J'
@@ -592,44 +583,39 @@ case $AutoKill in
                 echo "15" > /etc/ssh/autokill-duration.conf
                 echo "* * * * *  root /usr/bin/tendang" >>/etc/cron.d/tendang && chmod 644 /etc/cron.d/tendang
                 echo "" > /root/log-limit.txt
-                echo -e ""
-                echo -e "======================================"
-                echo -e ""
-                echo -e "      AutoKill Lock      : 15 Minutes (Check: 5m)"
-                echo -e ""
-                echo -e "======================================"
+                _ssh_ui_divider
+                echo -e " ${BIGreen}AutoKill Lock : ${BIWhite}15 Minutes ${BIYellow}(Check: 5m)${NC}"
+                _ssh_ui_divider
                 service cron reload >/dev/null 2>&1
-                service cron restart >/dev/null 2>&1          
+                service cron restart >/dev/null 2>&1
                 ;;
-                4)
+                4|04)
                 rm -fr /etc/cron.d/tendang /etc/cron.d/tendan
                 rm -f /etc/ssh/autokill-duration.conf
                 rm -rf /run/ssh-autokill
                 echo "" > /root/log-limit.txt
-                echo -e ""
-                echo -e "======================================"
-                echo -e ""
-                echo -e "      AutoKill MultiLogin Turned Off"
-                echo -e ""
-                echo -e "======================================"
+                _ssh_ui_divider
+                echo -e " ${BIRed}AutoKill MultiLogin Turned Off${NC}"
+                _ssh_ui_divider
                 service cron reload >/dev/null 2>&1
                 service cron restart >/dev/null 2>&1
                 ;;
-                x)
+                x|X)
                 menu
                 ;;
                 *)
-                echo "Please enter an correct number"
+                echo -e " ${BIRed}Please enter a correct number${NC}"
                 ;;
         esac
-read -n 1 -s -r -p "Press any key to back on menu"
+read -n 1 -s -r -p " Press any key to back on menu"
 menu
 }
 function editlimit(){
 clear && printf '\033[3J'
-read -p "Username : " Login
+_ssh_ui_box_header "EDIT LIMIT LOGIN SSH"
+read -p " Username : " Login
 if id -u "$Login" >/dev/null 2>&1; then
-        read -p "Limit login (1/2/3): " limitlogin
+        read -p " Limit login (1/2/3) : " limitlogin
         if [ -z "$limitlogin" ]; then
                 limitlogin=1
         fi
@@ -639,63 +625,59 @@ if id -u "$Login" >/dev/null 2>&1; then
                 awk -v user="$Login" '$1!=user' "$limit_file" > "${limit_file}.tmp" && mv "${limit_file}.tmp" "$limit_file"
         fi
         echo "$Login $limitlogin" >> "$limit_file"
-        echo -e ""
-        echo -e "Limit login $Login diatur ke $limitlogin"
-        echo -e ""
+        _ssh_ui_divider
+        echo -e " ${BIGreen}Limit login ${BIWhite}$Login ${BIGreen}diatur ke ${BICyan}$limitlogin${NC}"
+        _ssh_ui_box_footer
 else
-        echo -e ""
-        echo -e "   Username Doesnt Exist      "
-        echo -e ""
+        _ssh_ui_divider
+        echo -e " ${BIRed}Username Doesnt Exist${NC}"
+        _ssh_ui_box_footer
 fi
-read -n 1 -s -r -p "Press any key to back on menu"
+read -n 1 -s -r -p " Press any key to back on menu"
 menu
 }
 function manual_lock_unlock(){
 clear && printf '\033[3J'
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-echo -e "\E[0;41;36m         MANUAL LOCK/UNLOCK SSH           \E[0m"
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
+_ssh_ui_box_header "MANUAL LOCK/UNLOCK SSH"
 echo ""
-read -p "Username : " Login
+read -p " Username : " Login
 if id -u "$Login" >/dev/null 2>&1; then
     status=$(passwd -S "$Login" | awk '{print $2}')
     if [[ "$status" == "L" ]]; then
-        echo -e "Status saat ini: [LOCKED]"
-        read -p "Apakah anda ingin meng-UNLOCK user ini? (y/n): " confirm
+        echo -e " ${BIYellow}Status saat ini : ${BIRed}[LOCKED]${NC}"
+        read -p " Apakah anda ingin meng-UNLOCK user ini? (y/n) : " confirm
         if [[ "$confirm" == "y" || "$confirm" == "Y" ]]; then
             usermod -U "$Login"
             mkdir -p /run/ssh-autokill
             rm -f "/tmp/lock-$Login" "/run/ssh-autokill/$Login.unlock" "/run/ssh-autokill/$Login.warn"
             echo "$(date '+%Y-%m-%d %H:%M:%S') - $Login - UNLOCKED (manual)" >> /root/log-limit.txt
-            echo -e "${GREEN}User $Login telah di-UNLOCK.${NC}"
+            echo -e " ${BIGreen}User $Login telah di-UNLOCK.${NC}"
         else
-            echo -e "${YELLOW}Dibatalkan.${NC}"
+            echo -e " ${BIYellow}Dibatalkan.${NC}"
         fi
     else
-        echo -e "Status saat ini: [UNLOCKED]"
-        read -p "Apakah anda ingin meng-LOCK user ini? (y/n): " confirm
+        echo -e " ${BIYellow}Status saat ini : ${BIGreen}[UNLOCKED]${NC}"
+        read -p " Apakah anda ingin meng-LOCK user ini? (y/n) : " confirm
         if [[ "$confirm" == "y" || "$confirm" == "Y" ]]; then
             usermod -L "$Login"
             touch "/tmp/lock-$Login"
             pkill -u "$Login"
-            echo -e "${RED}User $Login telah di-LOCK dan sesi diputus.${NC}"
+            echo -e " ${BIRed}User $Login telah di-LOCK dan sesi diputus.${NC}"
         else
-            echo -e "${YELLOW}Dibatalkan.${NC}"
+            echo -e " ${BIYellow}Dibatalkan.${NC}"
         fi
     fi
 else
-    echo -e "${RED}Username tidak ditemukan.${NC}"
+    echo -e " ${BIRed}Username tidak ditemukan.${NC}"
 fi
-echo ""
-read -n 1 -s -r -p "Press any key to back on menu"
+_ssh_ui_box_footer
+read -n 1 -s -r -p " Press any key to back on menu"
 menu
 }
 
 function trialssh(){
     clear && printf '\033[3J'
-    echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-    echo -e "\E[0;41;36m               TRIAL SSH                  \E[0m"
-    echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
+    _ssh_ui_box_header "TRIAL SSH"
 
     rand_suffix=$(head /dev/urandom | tr -dc A-Za-z0-9 | head -c 3)
     user="trialSSH${rand_suffix}"
@@ -741,26 +723,24 @@ function trialssh(){
     ssl=$(cat /root/log-install.txt | grep -w "Stunnel5" | cut -d: -f2)
 
     clear && printf '\033[3J'
-    echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-    echo -e "\E[0;41;36m          TRIAL SSH ACCOUNT        \E[0m"
-    echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-    echo -e "Username   : $user"
-    echo -e "Password   : $pass"
-    echo -e "Expired    : $masa_aktif_menit Menit"
-    echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-    echo -e "Host       : $domain"
-    echo -e "OpenSSH    : $opensh"
-    echo -e "Dropbear   : $db"
-    echo -e "SSH-WS     : $portsshws"
-    echo -e "SSH-SSL-WS : $wsssl"
-    echo -e "SSL/TLS    : $ssl"
-    echo -e "UDPGW      : 7100-7300"
-    echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-    echo -e "Payload WS"
-    echo -e "GET / [protocol][crlf]Host: $domain[crlf]Connection: Keep-Alive[crlf]Connection: Upgrade[crlf]Upgrade: websocket[crlf][crlf]"
-    echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
+    _ssh_ui_box_header "TRIAL SSH ACCOUNT"
+    echo -e " ${BIYellow}Username   : ${BIWhite}$user${NC}"
+    echo -e " ${BIYellow}Password   : ${BIWhite}$pass${NC}"
+    echo -e " ${BIYellow}Expired    : ${BIGreen}$masa_aktif_menit Menit${NC}"
+    _ssh_ui_divider
+    echo -e " ${BIYellow}Host       : ${BIWhite}$domain${NC}"
+    echo -e " ${BIYellow}OpenSSH    : ${BICyan}$opensh${NC}"
+    echo -e " ${BIYellow}Dropbear   : ${BICyan}$db${NC}"
+    echo -e " ${BIYellow}SSH-WS     : ${BICyan}$portsshws${NC}"
+    echo -e " ${BIYellow}SSH-SSL-WS : ${BICyan}$wsssl${NC}"
+    echo -e " ${BIYellow}SSL/TLS    : ${BICyan}$ssl${NC}"
+    echo -e " ${BIYellow}UDPGW      : ${BICyan}7100-7300${NC}"
+    _ssh_ui_divider
+    echo -e " ${BIYellow}Payload WS :${NC}"
+    echo -e " ${BICyan}GET / [protocol][crlf]Host: $domain[crlf]Connection: Keep-Alive[crlf]Connection: Upgrade[crlf]Upgrade: websocket[crlf][crlf]${NC}"
+    _ssh_ui_box_footer
 
-    read -n 1 -s -r -p "Press any key to back on menu"
+    read -n 1 -s -r -p " Press any key to back on menu"
     menu
 }
 
@@ -800,5 +780,5 @@ case $opt in
 12) clear && printf '\033[3J' ; slowdns ;;
 0) clear && printf '\033[3J' ; menu ;;
 x) exit ;;
-*) echo -e "" ; echo "Press any key to back on menu" ; sleep 1 ; menu ;;
+*) echo -e " ${BIRed}Invalid option.${NC}" ; sleep 1 ; menu-ssh ;;
 esac

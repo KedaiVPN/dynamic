@@ -72,8 +72,8 @@ Red_font_prefix="\033[31m"
 Green_background_prefix="\033[42;37m"
 Red_background_prefix="\033[41;37m"
 Font_color_suffix="\033[0m"
-Info="${Green_font_prefix}[Installed]${Font_color_suffix}"
-Error="${Red_font_prefix}[Not Installed]${Font_color_suffix}"
+Info="${BIGreen}[Installed]${NC}"
+Error="${BIRed}[Not Installed]${NC}"
 cek=$(netstat -ntlp | grep 10000 | awk '{print $7}' | cut -d'/' -f2)
 function install () {
 IP=$(wget -qO- ifconfig.co);
@@ -122,24 +122,29 @@ else
 sts="${Error}"
 fi
 clear && printf '\033[3J'
-echo -e " ==============================" | lolcat
-echo -e "           Webmin Menu         "
-echo -e " ==============================" | lolcat
-echo -e " Status $sts"
-echo -e "  1. Install Webmin"
-echo -e "  2. Restart Webmin"
-echo -e "  3. Uninstall Webmin"
-echo -e " "
-echo -e " Press CTRL+C to return"
-read -rp " Please Enter The Correct Number : " -e num
-if [[ "$num" = "1" ]]; then
+echo -e "${BIRed} ╔══════════════════════════════════════════════════════════╗${NC}"
+echo -e "${BIRed} ║                     ${BIWhite}${UWhite}> WEBMIN MENU <${NC}                      ${BIRed}║${NC}"
+echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}"
+echo -e " ${BIYellow}Status : $sts"
+echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}"
+echo -e "${BIRed} ║   ${BIRed}[${BIWhite}01${BIRed}]${BIWhite} Install Webmin                                    ${BIRed}║${NC}"
+echo -e "${BIRed} ║   ${BIRed}[${BIWhite}02${BIRed}]${BIWhite} Restart Webmin                                    ${BIRed}║${NC}"
+echo -e "${BIRed} ║   ${BIRed}[${BIWhite}03${BIRed}]${BIWhite} Uninstall Webmin                                  ${BIRed}║${NC}"
+echo -e "${BIRed} ║   ${BIRed}[${BIWhite} x${BIRed}]${BIWhite} Back To Menu                                      ${BIRed}║${NC}"
+echo -e "${BIRed} ╚══════════════════════════════════════════════════════════╝${NC}"
+echo -e "     ${BIYellow}Press x or [ Ctrl+C ] • To-${BIWhite}Exit${NC}"
+echo ""
+read -rp " Select menu : " -e num
+if [[ "$num" = "1" || "$num" = "01" ]]; then
 install
-elif [[ "$num" = "2" ]]; then
+elif [[ "$num" = "2" || "$num" = "02" ]]; then
 restart
-elif [[ "$num" = "3" ]]; then
+elif [[ "$num" = "3" || "$num" = "03" ]]; then
 uninstall
+elif [[ "$num" = "x" || "$num" = "X" ]]; then
+menu
 else
 clear && printf '\033[3J'
-echo "Masukkan Angka Yang Ada!"
+echo -e " ${BIRed}Masukkan Angka Yang Ada!${NC}"
 menu
 fi

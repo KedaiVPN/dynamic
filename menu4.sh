@@ -32,6 +32,10 @@ BB='\e[34;1m'
 MB='\e[35;1m'
 CB='\e[35;1m'
 WB='\e[37;1m'
+red="${BIRed}"
+green="${BIGreen}"
+BGreen="${BIGreen}"
+BWhite="${BIWhite}"
 
 # // Export Color & Information
 export RED='\033[0;31m'
@@ -136,31 +140,38 @@ reshpx="${red}OFF${NC}"
 fi
 function addhost(){
 clear && printf '\033[3J'
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
+echo -e "${BIRed} ╔══════════════════════════════════════════════════════════╗${NC}"
+echo -e "${BIRed} ║                   ${BIWhite}${UWhite}> CHANGE DOMAIN VPS <${NC}                  ${BIRed}║${NC}"
+echo -e "${BIRed} ╚══════════════════════════════════════════════════════════╝${NC}"
 echo ""
-read -rp "Domain/Host: " -e host
+read -rp " Domain/Host : " -e host
 echo ""
-if [ -z $host ]; then
-echo "????"
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-read -n 1 -s -r -p "Press any key to back on menu"
-setting-menu
+if [ -z "$host" ]; then
+echo -e " ${BIRed}[ ERROR ] Domain/Host tidak boleh kosong!${NC}"
+echo -e "${BIRed} ════════════════════════════════════════════════════════════${NC}"
+read -n 1 -s -r -p " Press any key to back on menu"
+menu_features
 else
 rm -fr /etc/xray/domain
 echo "IP=$host" > /var/lib/scrz-prem/ipvps.conf
-echo $host > /etc/xray/domain
+echo "$host" > /etc/xray/domain
 if [ -f /usr/bin/slowdns ] && systemctl is-active --quiet slowdns.service 2>/dev/null; then
     /usr/bin/slowdns sync >/dev/null 2>&1 || true
 fi
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-echo "Dont forget to renew gen-ssl"
+echo -e "${BIRed} ════════════════════════════════════════════════════════════${NC}"
+echo -e " ${BIGreen}[ INFO ] Domain updated: ${BIWhite}${host}${NC}"
+echo -e " ${BIYellow}Dont forget to renew gen-ssl!${NC}"
 echo ""
-read -n 1 -s -r -p "Press any key to back on menu"
+read -n 1 -s -r -p " Press any key to back on menu"
 menu
 fi
 }
 function genssl(){
 clear && printf '\033[3J'
+echo -e "${BIRed} ╔══════════════════════════════════════════════════════════╗${NC}"
+echo -e "${BIRed} ║                 ${BIWhite}${UWhite}> RENEW CERTIFICATE SSL <${NC}                ${BIRed}║${NC}"
+echo -e "${BIRed} ╚══════════════════════════════════════════════════════════╝${NC}"
+echo ""
 systemctl stop nginx
 systemctl stop xray
 domain=$(cat /var/lib/scrz-prem/ipvps.conf | cut -d'=' -f2)

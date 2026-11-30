@@ -149,19 +149,16 @@ update_usage_record() {
 
 print_header() {
   local title="$1"
-  # Panjang border: tepat 58 karakter '═'
-  echo -e "${IRed} ╔══════════════════════════════════════════════════════════╗${NC}"
-  
-  if [ "$title" == "VMESS USERS" ] || [ "$title" == "VLESS USERS" ]; then
-    echo -e "${IRed} ║                     ${white}> $title <                      ${IRed}║${NC}"
-  else
-    echo -e "${IRed} ║                    ${white}> $title <                      ${IRed}║${NC}"
-  fi
-  
-  echo -e "${IRed} ╠══════════════════════════════════════════════════════════╣${NC}"
-  # Total frame: 5 (kiri) + 21 + 1 + 9 + 1 + 10 + 1 + 9 + 1 (kanan) = 58
-  printf "${IRed} ║     ${IBlue}%-21s %-9s %-10s %-9s ${IRed}║${NC}\n" "USER" "USED(GB)" "LIMIT(GB)" "STATUS"
-  echo -e "${IRed} ╠══════════════════════════════════════════════════════════╣${NC}"
+  local pad_left pad_right
+  local inner_title="> ${title} <"
+  local total_pad=$((58 - ${#inner_title}))
+  pad_left=$((total_pad / 2))
+  pad_right=$((total_pad - pad_left))
+  echo -e "${BIRed} ╔══════════════════════════════════════════════════════════╗${NC}"
+  printf "${BIRed} ║%*s${BIWhite}${UWhite}%s${NC}%*s${BIRed}║${NC}\n" "$pad_left" "" "$inner_title" "$pad_right" ""
+  echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}"
+  printf "${BIRed} ║  ${BIYellow}%-20s %-10s %-10s %-12s ${BIRed}║${NC}\n" "USER" "USED(GB)" "LIMIT(GB)" "STATUS"
+  echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}"
 }
 
 print_protocol() {
@@ -193,18 +190,18 @@ print_protocol() {
     used_display="$(format_bytes "$used_bytes")"
     limit_display="${limit_gb}GB"
     status="UNLOCKED"
+    status_color="${BIGreen}"
     if grep -q -E "^${user} " "$lock_file"; then
       status="LOCKED"
+      status_color="${BIRed}"
     fi
-    # Hapus border samping (garis merah ║ dan spasinya), total padding kiri: 7 spasi ("       ") agar tepat di bawah "USER"
-    printf "       ${white}%-21s %-9s %-10s %-9s${NC}\n" "$user" "$used_display" "$limit_display" "$status"
+    printf "${BIRed} ║  ${BIWhite}%-20s ${BICyan}%-10s ${BIYellow}%-10s ${status_color}%-12s ${BIRed}║${NC}\n" "$user" "$used_display" "$limit_display" "$status"
   done < "$file"
 
   if [[ "$has_data" -eq 0 ]]; then
-    # Hapus border samping
-    printf "               ${white}%-40s${NC}\n" "No users found."
+    printf "${BIRed} ║  ${BIYellow}%-54s  ${BIRed}║${NC}\n" "No users found."
   fi
-  echo -e "${IRed} ╚══════════════════════════════════════════════════════════╝${NC}"
+  echo -e "${BIRed} ╚══════════════════════════════════════════════════════════╝${NC}"
 }
 
 if [[ ! -x "$_Xray" ]]; then

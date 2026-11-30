@@ -97,29 +97,25 @@ systemctl restart trojan-go.service
 link="trojan-go://${uuid}@isi_bug_disini:${trgo}/?sni=${domain}&type=ws&host=${domain}&path=%2Ftrojango#$user"
 link1="trojan://${uuid}@isi_bug_disini:${trgo}/?sni=${domain}&type=ws&host=${domain}&path=%2Ftrojango#$user"
 clear && printf '\033[3J'
-#echo -e "\033[0;34mБ■│Б■│Б■│Б■│Б■│Б■│Б■│Б■│Б■│Б■│Б■│Б■│Б■│Б■│Б■│Б■│Б■│Б■│Б■│Б■│Б■│Б■│Б■│Б■│Б■│Б■│Б■│Б■│Б■│Б■│Б■│Б■│Б■│Б■│Б■│\033[0m" | tee -a /etc/log-create-user.log
-#echo -e "\E[0;41;36m          TROJAN GO          \E[0m" | tee -a /etc/log-create-user.log
-#echo -e "\033[0;34mБ■│Б■│Б■│Б■│Б■│Б■│Б■│Б■│Б■│Б■│Б■│Б■│Б■│Б■│Б■│Б■│Б■│Б■│Б■│Б■│Б■│Б■│Б■│Б■│Б■│Б■│Б■│Б■│Б■│Б■│Б■│Б■│Б■│Б■│Б■│\033[0m" | tee -a /etc/log-create-user.log
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m" | tee -a /etc/log-create-user.log
-echo -e "\E[44;1;39m      Add TROJAN GO Account      \E[0m"
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m" | tee -a /etc/log-create-user.log
-echo -e "Remarks    : ${user}" | tee -a /etc/log-create-user.log
-echo -e "IP/Host    : ${MYIP}" | tee -a /etc/log-create-user.log
-echo -e "Address    : ${domain}" | tee -a /etc/log-create-user.log
-echo -e "Port       : ${trgo}" | tee -a /etc/log-create-user.log
-echo -e "Key        : ${uuid}" | tee -a /etc/log-create-user.log
-echo -e "Network : ws/grpc" | tee -a /etc/log-create-user.log
-echo -e "Encryption : none" | tee -a /etc/log-create-user.log
-echo -e "Path       : /trojango" | tee -a /etc/log-create-user.log
-echo -e "Created    : $hariini" | tee -a /etc/log-create-user.log
-echo -e "Expired    : $exp" | tee -a /etc/log-create-user.log
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m" | tee -a /etc/log-create-user.log
-echo -e "Link TrGo  		: ${link}" | tee -a /etc/log-create-user.log
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m" | tee -a /etc/log-create-user.log
-echo -e "Link TrGo (v2rayNG)	: ${link1}" | tee -a /etc/log-create-user.log
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m" | tee -a /etc/log-create-user.log
-echo -e "Script Mod By Kedai SSH"
+echo -e "${BIRed} ╔══════════════════════════════════════════════════════════╗${NC}" | tee -a /etc/log-create-user.log
+echo -e "${BIRed} ║                  ${BIWhite}${UWhite}> TROJAN GO ACCOUNT <${NC}                   ${BIRed}║${NC}" | tee -a /etc/log-create-user.log
+echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Remarks    : ${BIWhite}${user}${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}IP/Host    : ${BIWhite}${MYIP}${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Address    : ${BIWhite}${domain}${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Port       : ${BICyan}${trgo}${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Key        : ${BIWhite}${uuid}${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Network    : ${BIWhite}ws/grpc${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Encryption : ${BIWhite}none${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Path       : ${BICyan}/trojango${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Created    : ${BIWhite}$hariini${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Expired    : ${BIGreen}$exp${NC}" | tee -a /etc/log-create-user.log
+echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Link TrGo           : ${BICyan}${link}${NC}" | tee -a /etc/log-create-user.log
+echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Link TrGo (v2rayNG) : ${BICyan}${link1}${NC}" | tee -a /etc/log-create-user.log
+echo -e "${BIRed} ╚══════════════════════════════════════════════════════════╝${NC}" | tee -a /etc/log-create-user.log
 echo "" | tee -a /etc/log-create-user.log
-read -n 1 -s -r -p "Press any key to back on menu"
+read -n 1 -s -r -p " Press any key to back on menu"
 
 menu

@@ -13,27 +13,34 @@ RED='\033[0;31m'
 GREEN='\033[0;32m'
 YELLOW='\033[0;33m'
 BLUE='\033[0;34m'
+BIRed='\033[1;91m'
+BIGreen='\033[1;92m'
+BIYellow='\033[1;93m'
+BICyan='\033[1;96m'
+BIWhite='\033[1;97m'
+UWhite='\033[4;37m'
 NC='\033[0m'
 
 TRASH_DB="/etc/expired-users-trash.db"
 EXP_DB="/etc/expired-users.db"
 
 clear && printf '\033[3J'
-echo -e "${BLUE}=========================================================${NC}"
-echo -e "${YELLOW}      DAFTAR USER SUDAH EXPIRED (TRASH / BISA DI-RESTORE)      ${NC}"
-echo -e "${BLUE}=========================================================${NC}"
+echo -e "${BIRed} ╔══════════════════════════════════════════════════════════╗${NC}"
+echo -e "${BIRed} ║            ${BIWhite}${UWhite}> EXPIRED USER TRASH & RESTORE <${NC}             ${BIRed}║${NC}"
+echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}"
 
 if [ ! -f "$TRASH_DB" ] || [ ! -s "$TRASH_DB" ]; then
-    echo -e "${RED}Tidak ada user yang expired (Trash kosong).${NC}"
-    echo -e "${BLUE}=========================================================${NC}"
-    read -n 1 -s -r -p "Tekan tombol apapun untuk kembali..."
+    echo -e "${BIRed} ║  ${BIYellow}Tidak ada user yang expired (Trash kosong).             ${BIRed}║${NC}"
+    echo -e "${BIRed} ╚══════════════════════════════════════════════════════════╝${NC}"
+    echo ""
+    read -n 1 -s -r -p " Tekan tombol apapun untuk kembali..."
     menu
     exit 0
 fi
 
 # Header Tabel
-printf "${CYAN}%-15s %-10s %-25s${NC}\n" "USERNAME" "TIPE" "DIHAPUS PADA (WIB)"
-echo -e "---------------------------------------------------------"
+printf "${BIRed} ║  ${BIYellow}%-16s %-10s %-26s  ${BIRed}║${NC}\n" "USERNAME" "TIPE" "DIHAPUS PADA (WIB)"
+echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}"
 
 # Baca database
 i=1
@@ -54,16 +61,16 @@ while read -r line; do
         continue # Skip jika konversi tanggal masih gagal
     fi
 
-    printf "%-15s %-10s %-25s\n" "$user" "$type" "$readable_date"
+    printf "${BIRed} ║  ${BIWhite}%-16s ${BICyan}%-10s ${BIYellow}%-26s  ${BIRed}║${NC}\n" "$user" "$type" "$readable_date"
     ((i++))
 done < "$TRASH_DB"
 
-echo -e "---------------------------------------------------------"
+echo -e "${BIRed} ╚══════════════════════════════════════════════════════════╝${NC}"
 echo -e ""
-echo -e "Ketik ${GREEN}username${NC} yang ingin di-restore dari daftar di atas."
-echo -e "Atau ketik ${RED}x${NC} untuk keluar."
+echo -e " Ketik ${BIGreen}username${NC} yang ingin di-restore dari daftar di atas."
+echo -e " Atau ketik ${BIRed}x${NC} untuk keluar."
 echo -e ""
-read -p "Username: " restore_user
+read -p " Username : " restore_user
 
 if [[ "$restore_user" == "x" ]]; then
     menu

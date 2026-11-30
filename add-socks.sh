@@ -79,23 +79,23 @@ fi
 
 tls="$(cat ~/log-install.txt | grep -w "Sodosok WS/GRPC" | cut -d: -f2|sed 's/ //g')"
 until [[ $user =~ ^[a-zA-Z0-9_]+$ && ${CLIENT_EXISTS} == '0' ]]; do
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-echo -e "\\E[0;41;36m      Add Socks Ws/Grpc Account    \E[0m"
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
+echo -e "${BIRed} ╔══════════════════════════════════════════════════════════╗${NC}"
+echo -e "${BIRed} ║                  ${BIWhite}${UWhite}> ADD SOCKS WS ACCOUNT <${NC}                ${BIRed}║${NC}"
+echo -e "${BIRed} ╚══════════════════════════════════════════════════════════╝${NC}"
 
-		read -rp "User: " -e user
+		read -rp " User : " -e user
 		CLIENT_EXISTS=$(grep -w $user /etc/xray/config.json | wc -l)
 
 		if [[ ${CLIENT_EXISTS} == '1' ]]; then
 clear && printf '\033[3J'
-            echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-            echo -e "\\E[0;41;36m      Add Socks  Ws/Grpc Account      \E[0m"
-            echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
+            echo -e "${BIRed} ╔══════════════════════════════════════════════════════════╗${NC}"
+            echo -e "${BIRed} ║                  ${BIWhite}${UWhite}> ADD SOCKS WS ACCOUNT <${NC}                ${BIRed}║${NC}"
+            echo -e "${BIRed} ╚══════════════════════════════════════════════════════════╝${NC}"
 			echo ""
-			echo "A client with the specified name was already created, please choose another name."
+			echo -e " ${BIRed}A client with the specified name was already created, please choose another name.${NC}"
 			echo ""
-			echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-			read -n 1 -s -r -p "Press any key to back on menu"
+			echo -e "${BIRed} ════════════════════════════════════════════════════════════${NC}"
+			read -n 1 -s -r -p " Press any key to back on menu"
 xray-menu
 		fi
 	done
@@ -341,25 +341,25 @@ END
 systemctl restart xray > /dev/null 2>&1
 service cron restart > /dev/null 2>&1
 clear && printf '\033[3J'
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m" | tee -a /etc/log-create-user.log
-echo -e "\\E[0;41;36m        Socks WS/GRPC Account      \E[0m" | tee -a /etc/log-create-user.log
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m" | tee -a /etc/log-create-user.log
-echo -e "Remarks : ${user}" | tee -a /etc/log-create-user.log
-echo -e "Password : ${pwd}" | tee -a /etc/log-create-user.log
-echo -e "Domain : ${domain}" | tee -a /etc/log-create-user.log
-echo -e "Port WS : ${tls}/80" | tee -a /etc/log-create-user.log
-echo -e "Port  GRPC : ${tls}" | tee -a /etc/log-create-user.log
-echo -e "Network : ws/grpc" | tee -a /etc/log-create-user.log
-echo -e "Path : /socks-ws" | tee -a /etc/log-create-user.log
-echo -e "ServiceName : socks-grpc" | tee -a /etc/log-create-user.log
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m" | tee -a /etc/log-create-user.log
-echo -e "Link  WS : http://${domain}:81/socksws-$user.txt" | tee -a /etc/log-create-user.log
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m" | tee -a /etc/log-create-user.log
-echo -e "Link  GRPC : http://${domain}:81/socksgrpc-$user.txt" | tee -a /etc/log-create-user.log
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m" | tee -a /etc/log-create-user.log
-echo -e "Expired On : $exp" | tee -a /etc/log-create-user.log
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m" | tee -a /etc/log-create-user.log
+echo -e "${BIRed} ╔══════════════════════════════════════════════════════════╗${NC}" | tee -a /etc/log-create-user.log
+echo -e "${BIRed} ║                   ${BIWhite}${UWhite}> SOCKS WS/GRPC ACCOUNT <${NC}              ${BIRed}║${NC}" | tee -a /etc/log-create-user.log
+echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Remarks     : ${BIWhite}${user}${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Password    : ${BIWhite}${pwd}${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Domain      : ${BIWhite}${domain}${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Port WS     : ${BICyan}${tls}/80${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Port GRPC   : ${BICyan}${tls}${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Network     : ${BIWhite}ws/grpc${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Path        : ${BICyan}/socks-ws${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}ServiceName : ${BIWhite}socks-grpc${NC}" | tee -a /etc/log-create-user.log
+echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Link WS     : ${BICyan}http://${domain}:81/socksws-$user.txt${NC}" | tee -a /etc/log-create-user.log
+echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Link GRPC   : ${BICyan}http://${domain}:81/socksgrpc-$user.txt${NC}" | tee -a /etc/log-create-user.log
+echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Expired On  : ${BIGreen}$exp${NC}" | tee -a /etc/log-create-user.log
+echo -e "${BIRed} ╚══════════════════════════════════════════════════════════╝${NC}" | tee -a /etc/log-create-user.log
 echo "" | tee -a /etc/log-create-user.log
-read -n 1 -s -r -p "Press any key to back on menu"
+read -n 1 -s -r -p " Press any key to back on menu"
 
 menu

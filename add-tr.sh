@@ -77,23 +77,23 @@ domain=$IP
 fi
 tr="$(cat ~/log-install.txt | grep -w "Trojan WS " | cut -d: -f2|sed 's/ //g' | tr -d '\r' | awk 'NR==1')"
 until [[ $user =~ ^[a-zA-Z0-9_]+$ && ${user_EXISTS} == '0' ]]; do
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-echo -e "\E[0;41;36m           TROJAN ACCOUNT          \E[0m"
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
+echo -e "${BIRed} ╔══════════════════════════════════════════════════════════╗${NC}"
+echo -e "${BIRed} ║                   ${BIWhite}${UWhite}> ADD TROJAN ACCOUNT <${NC}                  ${BIRed}║${NC}"
+echo -e "${BIRed} ╚══════════════════════════════════════════════════════════╝${NC}"
 
-		read -rp "User: " -e user
+		read -rp " User : " -e user
 		user_EXISTS=$(grep -w $user /etc/xray/config.json | wc -l)
 		
 		if [[ ${user_EXISTS} == '1' ]]; then
 clear && printf '\033[3J'
-		echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-		echo -e "\E[0;41;36m           TROJAN ACCOUNT          \E[0m"
-		echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
+		echo -e "${BIRed} ╔══════════════════════════════════════════════════════════╗${NC}"
+		echo -e "${BIRed} ║                   ${BIWhite}${UWhite}> ADD TROJAN ACCOUNT <${NC}                  ${BIRed}║${NC}"
+		echo -e "${BIRed} ╚══════════════════════════════════════════════════════════╝${NC}"
 			echo ""
-			echo "A client with the specified name was already created, please choose another name."
+			echo -e " ${BIRed}A client with the specified name was already created, please choose another name.${NC}"
 			echo ""
-			echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-			read -n 1 -s -r -p "Press any key to back on menu"
+			echo -e "${BIRed} ════════════════════════════════════════════════════════════${NC}"
+			read -n 1 -s -r -p " Press any key to back on menu"
 			trojan-menu
 		fi
 	done
@@ -157,31 +157,31 @@ trojanlink1="trojan://${uuid}@${domain}:${tr}?path=${TROJAN_WS_PATH_ENCODED}&sec
 trojanlink2="trojan-go://${uuid}@${domain}:${tr}?path=${TROJAN_WS_PATH_ENCODED}&security=tls&host=${domain}&type=ws&sni=${domain}#TROJANGO_${user}"
 trojanlink4="trojan://${uuid}@${domain}:${tr}?mode=gun&security=tls&type=grpc&serviceName=trojan-grpc&path=trojan-grpc&sni=${domain}#TROJAN_GRPC_${user}"
 clear && printf '\033[3J'
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m" | tee -a /etc/log-create-user.log
-echo -e "\E[0;41;36m           TROJAN ACCOUNT          \E[0m" | tee -a /etc/log-create-user.log
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m" | tee -a /etc/log-create-user.log
-echo -e "Remarks : ${user}" | tee -a /etc/log-create-user.log
-echo -e "Host/IP : ${domain}" | tee -a /etc/log-create-user.log
-echo -e "port : ${tr}" | tee -a /etc/log-create-user.log
-echo -e "Key : ${uuid}" | tee -a /etc/log-create-user.log
-echo -e "Network : ws/grpc" | tee -a /etc/log-create-user.log
-echo -e "Limit Bandwidth : ${quota} GB" | tee -a /etc/log-create-user.log
-echo -e "Limit IP : ${iplimit}" | tee -a /etc/log-create-user.log
-echo -e "Path : ${TROJAN_WS_PATH}" | tee -a /etc/log-create-user.log
-echo -e "ServiceName : trojan-grpc" | tee -a /etc/log-create-user.log
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m" | tee -a /etc/log-create-user.log
-echo -e "Link WS : " | tee -a /etc/log-create-user.log
-echo -e "${trojanlink1}" | tee -a /etc/log-create-user.log
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m" | tee -a /etc/log-create-user.log
-echo -e "Link GO : " | tee -a /etc/log-create-user.log
-echo -e "${trojanlink2}" | tee -a /etc/log-create-user.log
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m" | tee -a /etc/log-create-user.log
-echo -e "Link GRPC : " | tee -a /etc/log-create-user.log
-echo -e "${trojanlink4}" | tee -a /etc/log-create-user.log
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m" | tee -a /etc/log-create-user.log
-echo -e "Expired On : $exp" | tee -a /etc/log-create-user.log
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m" | tee -a /etc/log-create-user.log
+echo -e "${BIRed} ╔══════════════════════════════════════════════════════════╗${NC}" | tee -a /etc/log-create-user.log
+echo -e "${BIRed} ║                    ${BIWhite}${UWhite}> XRAY TROJAN ACCOUNT <${NC}                ${BIRed}║${NC}" | tee -a /etc/log-create-user.log
+echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Remarks         : ${BIWhite}${user}${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Host/IP         : ${BIWhite}${domain}${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Port            : ${BICyan}${tr}${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Key             : ${BIWhite}${uuid}${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Network         : ${BIWhite}ws/grpc${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Limit Bandwidth : ${BICyan}${quota} GB${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Limit IP        : ${BICyan}${iplimit}${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Path            : ${BICyan}${TROJAN_WS_PATH}${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}ServiceName     : ${BIWhite}trojan-grpc${NC}" | tee -a /etc/log-create-user.log
+echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Link WS         :${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BICyan}${trojanlink1}${NC}" | tee -a /etc/log-create-user.log
+echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Link GO         :${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BICyan}${trojanlink2}${NC}" | tee -a /etc/log-create-user.log
+echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Link GRPC       :${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BICyan}${trojanlink4}${NC}" | tee -a /etc/log-create-user.log
+echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Expired On      : ${BIGreen}$exp${NC}" | tee -a /etc/log-create-user.log
+echo -e "${BIRed} ╚══════════════════════════════════════════════════════════╝${NC}" | tee -a /etc/log-create-user.log
 echo "" | tee -a /etc/log-create-user.log
-read -n 1 -s -r -p "Press any key to back on menu"
+read -n 1 -s -r -p " Press any key to back on menu"
 
 menu

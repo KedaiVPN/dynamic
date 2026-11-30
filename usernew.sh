@@ -84,9 +84,9 @@ fi
 portsshws=`cat /root/log-install.txt | grep -w "SSH Websocket" | cut -d: -f2 | awk '{print $1}'`
 wsssl=`cat /root/log-install.txt | grep -w "SSH SSL Websocket" | cut -d: -f2 | awk '{print $1}'`
 
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-echo -e "\E[0;41;36m            SSH Account            \E[0m"
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
+echo -e "${BIRed} ╔══════════════════════════════════════════════════════════╗${NC}"
+echo -e "${BIRed} ║                    ${BIWhite}${UWhite}> ADD SSH ACCOUNT <${NC}                   ${BIRed}║${NC}"
+echo -e "${BIRed} ╚══════════════════════════════════════════════════════════╝${NC}"
 read -p "Username : " Login
 read -p "Password : " Pass
 read -p "Limit login (1/2/3): " limitlogin
@@ -168,60 +168,50 @@ expe1=`date -d "$masaaktif days" +"%b %d, %Y"`
 expe2=`date -d "$masaaktif days" +"%d %b %Y"`
 
 if [[ ! -z "${PID}" ]]; then
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m" | tee -a /etc/log-create-user.log
-echo -e "\E[0;41;36m            SSH Account            \E[0m" | tee -a /etc/log-create-user.log
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m" | tee -a /etc/log-create-user.log
-echo -e "Username : $Login" | tee -a /etc/log-create-user.log
-echo -e "Password : $Pass" | tee -a /etc/log-create-user.log
-echo -e "Expired On : $expe1" | tee -a /etc/log-create-user.log
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m" | tee -a /etc/log-create-user.log
-echo -e "Host : $domen" | tee -a /etc/log-create-user.log
-echo -e "SSH-WS : $portsshws" | tee -a /etc/log-create-user.log
-echo -e "SSH-SSL-WS : $wsssl" | tee -a /etc/log-create-user.log
-echo -e "SSL/TLS :  $ssl" | tee -a /etc/log-create-user.log
-echo -e "UDPGW : 7100-7300" | tee -a /etc/log-create-user.log
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m" | tee -a /etc/log-create-user.log
-echo -e "SSH TLS:" | tee -a /etc/log-create-user.log
-echo -e "$domen:$wsssl@$Login:$Pass" | tee -a /etc/log-create-user.log
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m" | tee -a /etc/log-create-user.log
-echo -e "SSH NO TLS:" | tee -a /etc/log-create-user.log
-echo -e "$domen:$portsshws@$Login:$Pass" | tee -a /etc/log-create-user.log
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m" | tee -a /etc/log-create-user.log
-echo -e "UDP:" | tee -a /etc/log-create-user.log
-echo -e "$domen:1-65535@$Login:$Pass" | tee -a /etc/log-create-user.log
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m" | tee -a /etc/log-create-user.log
-echo -e "          limit ip: ${limitlogin}device" | tee -a /etc/log-create-user.log
-echo -e "       Expired On : $expe2" | tee -a /etc/log-create-user.log
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m" | tee -a /etc/log-create-user.log
+echo -e "${BIRed} ╔══════════════════════════════════════════════════════════╗${NC}" | tee -a /etc/log-create-user.log
+echo -e "${BIRed} ║                      ${BIWhite}${UWhite}> SSH ACCOUNT <${NC}                     ${BIRed}║${NC}" | tee -a /etc/log-create-user.log
+echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Username   : ${BIWhite}$Login${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Password   : ${BIWhite}$Pass${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Expired On : ${BIGreen}$expe1${NC}" | tee -a /etc/log-create-user.log
+echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Host       : ${BIWhite}$domen${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}SSH-WS     : ${BICyan}$portsshws${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}SSH-SSL-WS : ${BICyan}$wsssl${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}SSL/TLS    : ${BICyan}$ssl${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}UDPGW      : ${BICyan}7100-7300${NC}" | tee -a /etc/log-create-user.log
+echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}SSH TLS    : ${BICyan}$domen:$wsssl@$Login:$Pass${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}SSH NO TLS : ${BICyan}$domen:$portsshws@$Login:$Pass${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}UDP        : ${BICyan}$domen:1-65535@$Login:$Pass${NC}" | tee -a /etc/log-create-user.log
+echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Limit IP   : ${BICyan}${limitlogin} device${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Expired On : ${BIGreen}$expe2${NC}" | tee -a /etc/log-create-user.log
+echo -e "${BIRed} ╚══════════════════════════════════════════════════════════╝${NC}" | tee -a /etc/log-create-user.log
 
 else
 
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m" | tee -a /etc/log-create-user.log
-echo -e "\E[0;41;36m            SSH Account            \E[0m" | tee -a /etc/log-create-user.log
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m" | tee -a /etc/log-create-user.log
-echo -e "Username : $Login" | tee -a /etc/log-create-user.log
-echo -e "Password : $Pass" | tee -a /etc/log-create-user.log
-echo -e "Expired On : $expe1" | tee -a /etc/log-create-user.log
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m" | tee -a /etc/log-create-user.log
-echo -e "Host : $domen" | tee -a /etc/log-create-user.log
-echo -e "SSH-WS : $portsshws" | tee -a /etc/log-create-user.log
-echo -e "SSH-SSL-WS : $wsssl" | tee -a /etc/log-create-user.log
-echo -e "SSL/TLS :  $ssl" | tee -a /etc/log-create-user.log
-echo -e "UDPGW : 7100-7300" | tee -a /etc/log-create-user.log
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m" | tee -a /etc/log-create-user.log
-echo -e "SSH TLS:" | tee -a /etc/log-create-user.log
-echo -e "$domen:$wsssl@$Login:$Pass" | tee -a /etc/log-create-user.log
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m" | tee -a /etc/log-create-user.log
-echo -e "SSH NO TLS:" | tee -a /etc/log-create-user.log
-echo -e "$domen:$portsshws@$Login:$Pass" | tee -a /etc/log-create-user.log
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m" | tee -a /etc/log-create-user.log
-echo -e "UDP:" | tee -a /etc/log-create-user.log
-echo -e "$domen:1-65535@$Login:$Pass" | tee -a /etc/log-create-user.log
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m" | tee -a /etc/log-create-user.log
-echo -e "          limit ip: ${limitlogin}device" | tee -a /etc/log-create-user.log
-echo -e "       Expired On : $expe2" | tee -a /etc/log-create-user.log
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m" | tee -a /etc/log-create-user.log
+echo -e "${BIRed} ╔══════════════════════════════════════════════════════════╗${NC}" | tee -a /etc/log-create-user.log
+echo -e "${BIRed} ║                      ${BIWhite}${UWhite}> SSH ACCOUNT <${NC}                     ${BIRed}║${NC}" | tee -a /etc/log-create-user.log
+echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Username   : ${BIWhite}$Login${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Password   : ${BIWhite}$Pass${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Expired On : ${BIGreen}$expe1${NC}" | tee -a /etc/log-create-user.log
+echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Host       : ${BIWhite}$domen${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}SSH-WS     : ${BICyan}$portsshws${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}SSH-SSL-WS : ${BICyan}$wsssl${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}SSL/TLS    : ${BICyan}$ssl${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}UDPGW      : ${BICyan}7100-7300${NC}" | tee -a /etc/log-create-user.log
+echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}SSH TLS    : ${BICyan}$domen:$wsssl@$Login:$Pass${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}SSH NO TLS : ${BICyan}$domen:$portsshws@$Login:$Pass${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}UDP        : ${BICyan}$domen:1-65535@$Login:$Pass${NC}" | tee -a /etc/log-create-user.log
+echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Limit IP   : ${BICyan}${limitlogin} device${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Expired On : ${BIGreen}$expe2${NC}" | tee -a /etc/log-create-user.log
+echo -e "${BIRed} ╚══════════════════════════════════════════════════════════╝${NC}" | tee -a /etc/log-create-user.log
 fi
 echo "" | tee -a /etc/log-create-user.log
-read -n 1 -s -r -p "Press any key to back on menu"
+read -n 1 -s -r -p " Press any key to back on menu"
 menu

@@ -79,22 +79,22 @@ fi
 tls="$(cat ~/log-install.txt | grep -w "Vless TLS" | cut -d: -f2|sed 's/ //g')"
 none="$(cat ~/log-install.txt | grep -w "Vless None TLS" | cut -d: -f2|sed 's/ //g')"
 until [[ $user =~ ^[a-zA-Z0-9_]+$ && ${CLIENT_EXISTS} == '0' ]]; do
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m" | tee -a /etc/log-create-user.log
-echo -e "\E[44;1;39m      Add XRAY VLESS Account      \E[0m"
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m" | tee -a /etc/log-create-user.log
+echo -e "${BIRed} ╔══════════════════════════════════════════════════════════╗${NC}"
+echo -e "${BIRed} ║                  ${BIWhite}${UWhite}> ADD XRAY VLESS ACCOUNT <${NC}               ${BIRed}║${NC}"
+echo -e "${BIRed} ╚══════════════════════════════════════════════════════════╝${NC}"
 
-		read -rp "User: " -e user
+		read -rp " User : " -e user
 		CLIENT_EXISTS=$(grep -w $user /etc/xray/config.json | wc -l)
 
 		if [[ ${CLIENT_EXISTS} == '1' ]]; then
 clear && printf '\033[3J'
-		echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m" | tee -a /etc/log-create-user.log
-		echo -e "\E[44;1;39m      Add XRAY VLESS Account      \E[0m"
-		echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m" | tee -a /etc/log-create-user.log
+		echo -e "${BIRed} ╔══════════════════════════════════════════════════════════╗${NC}"
+		echo -e "${BIRed} ║                  ${BIWhite}${UWhite}> ADD XRAY VLESS ACCOUNT <${NC}               ${BIRed}║${NC}"
+		echo -e "${BIRed} ╚══════════════════════════════════════════════════════════╝${NC}"
 			echo ""
-			echo "A client with the specified name was already created, please choose another name."
+			echo -e " ${BIRed}A client with the specified name was already created, please choose another name.${NC}"
 			echo ""
-			read -n 1 -s -r -p "Press any key to back on menu"
+			read -n 1 -s -r -p " Press any key to back on menu"
 			v2ray-menu
 		fi
 	done
@@ -159,32 +159,35 @@ vlesslink2="vless://${uuid}@${domain}:80?type=ws&encryption=none&security=none&h
 vlesslink3="vless://${uuid}@${domain}:$tls?mode=gun&security=tls&encryption=none&type=grpc&serviceName=vless-grpc&path=vless-grpc&sni=${domain}#VLESS_GRPC_${user}"
 systemctl restart xray
 clear && printf '\033[3J'
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m" | tee -a /etc/log-create-user.log
-echo -e "\E[44;1;39m        XRAY VLESS Account        \E[0m" | tee -a /etc/log-create-user.log
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m" | tee -a /etc/log-create-user.log
-echo -e "Remarks : ${user}" | tee -a /etc/log-create-user.log
-echo -e "Domain : ${domain}" | tee -a /etc/log-create-user.log
-echo -e "port TLS : $tls" | tee -a /etc/log-create-user.log
-echo -e "port none TLS : $none" | tee -a /etc/log-create-user.log
-echo -e "id : ${uuid}" | tee -a /etc/log-create-user.log
-echo -e "Network : ws/grpc" | tee -a /etc/log-create-user.log
-echo -e "Encryption : none" | tee -a /etc/log-create-user.log
-echo -e "Limit Bandwidth : ${quota} GB" | tee -a /etc/log-create-user.log
-echo -e "Limit IP : ${iplimit}" | tee -a /etc/log-create-user.log
-echo -e "Path : ${VLESS_WS_PATH}" | tee -a /etc/log-create-user.log
-echo -e "Path : vless-grpc" | tee -a /etc/log-create-user.log
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m" | tee -a /etc/log-create-user.log
-echo -e "Link TLS : ${vlesslink1}" | tee -a /etc/log-create-user.log
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m" | tee -a /etc/log-create-user.log
-echo -e "Link none TLS : ${vlesslink2}" | tee -a /etc/log-create-user.log
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m" | tee -a /etc/log-create-user.log
-echo -e "Link GRPC : ${vlesslink3}" | tee -a /etc/log-create-user.log
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m" | tee -a /etc/log-create-user.log
-echo -e "Link Vless Config : http://${domain}:81/vless-$user.txt" | tee -a /etc/log-create-user.log
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m" | tee -a /etc/log-create-user.log
-echo -e "Expired On : $exp" | tee -a /etc/log-create-user.log
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m" | tee -a /etc/log-create-user.log
+echo -e "${BIRed} ╔══════════════════════════════════════════════════════════╗${NC}" | tee -a /etc/log-create-user.log
+echo -e "${BIRed} ║                    ${BIWhite}${UWhite}> XRAY VLESS ACCOUNT <${NC}                 ${BIRed}║${NC}" | tee -a /etc/log-create-user.log
+echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Remarks         : ${BIWhite}${user}${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Domain          : ${BIWhite}${domain}${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Port TLS        : ${BICyan}$tls${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Port none TLS   : ${BICyan}$none${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}ID              : ${BIWhite}${uuid}${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Network         : ${BIWhite}ws/grpc${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Encryption      : ${BIWhite}none${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Limit Bandwidth : ${BICyan}${quota} GB${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Limit IP        : ${BICyan}${iplimit}${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Path            : ${BICyan}${VLESS_WS_PATH}${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Path gRPC       : ${BICyan}vless-grpc${NC}" | tee -a /etc/log-create-user.log
+echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Link TLS        :${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BICyan}${vlesslink1}${NC}" | tee -a /etc/log-create-user.log
+echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Link none TLS   :${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BICyan}${vlesslink2}${NC}" | tee -a /etc/log-create-user.log
+echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Link GRPC       :${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BICyan}${vlesslink3}${NC}" | tee -a /etc/log-create-user.log
+echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Link Vless Config : ${BICyan}http://${domain}:81/vless-$user.txt${NC}" | tee -a /etc/log-create-user.log
+echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}" | tee -a /etc/log-create-user.log
+echo -e " ${BIYellow}Expired On      : ${BIGreen}$exp${NC}" | tee -a /etc/log-create-user.log
+echo -e "${BIRed} ╚══════════════════════════════════════════════════════════╝${NC}" | tee -a /etc/log-create-user.log
 echo "" | tee -a /etc/log-create-user.log
-read -n 1 -s -r -p "Press any key to back on menu"
+read -n 1 -s -r -p " Press any key to back on menu"
 
 menu

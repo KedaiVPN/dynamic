@@ -14,6 +14,12 @@ export PURPLE='\033[0;35m'
 export CYAN='\033[0;36m'
 export LIGHT='\033[0;37m'
 export NC='\033[0m'
+BIRed='\033[1;91m'
+BIGreen='\033[1;92m'
+BIYellow='\033[1;93m'
+BICyan='\033[1;96m'
+BIWhite='\033[1;97m'
+UWhite='\033[4;37m'
 export EROR="[${RED} EROR ${NC}]"
 
 # Root Checking
@@ -22,14 +28,14 @@ if [ "${EUID}" -ne 0 ]; then
     exit 1
 fi
 
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-echo -e "\E[0;41;36m          DELETE SLOWDNS ACCOUNT          \E[0m"
-echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-read -p "Username SlowDNS to Delete : " Pengguna
+echo -e "${BIRed} ╔══════════════════════════════════════════════════════════╗${NC}"
+echo -e "${BIRed} ║                ${BIWhite}${UWhite}> DELETE SLOWDNS ACCOUNT <${NC}                ${BIRed}║${NC}"
+echo -e "${BIRed} ╚══════════════════════════════════════════════════════════╝${NC}"
+read -p " Username SlowDNS to Delete : " Pengguna
 
 if [[ -z "$Pengguna" ]]; then
-    echo -e "${EROR} Username tidak boleh kosong!"
-    read -n 1 -s -r -p "Press any key to back on menu"
+    echo -e " ${EROR} Username tidak boleh kosong!"
+    read -n 1 -s -r -p " Press any key to back on menu"
     menu
     exit 1
 fi
@@ -69,10 +75,10 @@ if [ -f /etc/xray/config.json ]; then
 fi
 
 if [[ $found -eq 1 ]]; then
-    echo -e "User SlowDNS '$Pengguna' (SSH & V2Ray) successfully removed."
+    echo -e " ${BIGreen}User SlowDNS '$Pengguna' (SSH & V2Ray) successfully removed.${NC}"
 else
-    echo -e "Failure: User '$Pengguna' not found."
+    echo -e " ${BIRed}Failure: User '$Pengguna' not found.${NC}"
 fi
 
-read -n 1 -s -r -p "Press any key to back on menu"
+read -n 1 -s -r -p " Press any key to back on menu"
 menu

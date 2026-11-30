@@ -10,31 +10,34 @@ B='\033[0;36m'
 G='\033[0;32m'
 NC='\e[0m'
 N='\e[0m'
+BIRed='\033[1;91m'
+BIGreen='\033[1;92m'
+BIYellow='\033[1;93m'
+BICyan='\033[1;96m'
+BIWhite='\033[1;97m'
+UWhite='\033[4;37m'
 clear && printf '\033[3J'
-echo -e "\e[36m╒════════════════════════════════════════════╕\033[0m"
-echo -e " \E[0;47;30m                 DNS CHANGER                \E[0m"
-echo -e "\e[36m╘════════════════════════════════════════════╛\033[0m
-\033[1;37mDNS Changer By Kedai SSH\033[0m
-\033[1;37mWebsite  : https://monitoring.kedaivpn.my.id \033[0m"
+echo -e "${BIRed} ╔══════════════════════════════════════════════════════════╗${NC}"
+echo -e "${BIRed} ║                    ${BIWhite}${UWhite}> DNS CHANGER MENU <${NC}                  ${BIRed}║${NC}"
+echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}"
 dnsfile="/root/dns"
 if test -f "$dnsfile"; then
 udns=$(cat /root/dns)
-echo -e ""
-echo -e "   Active DNS : \033[1;37m$udns\033[0m"
+echo -e " ${BIYellow}Active DNS : ${BICyan}$udns${NC}"
+echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}"
 fi
-echo -e "
- [\033[1;36m•1 \033[0m]  Temporary DNS
- [\033[1;36m•2 \033[0m]  Permanent DNS
- [\033[1;36m•3 \033[0m]  Reset DNS To Default
- [\033[1;36m•4 \033[0m]  Update resolv.conf Latest
- [\033[1;36m•5 \033[0m]  Back To Main Menu"
+echo -e "${BIRed} ║   ${BIRed}[${BIWhite}01${BIRed}]${BIWhite} Temporary DNS                                     ${BIRed}║${NC}"
+echo -e "${BIRed} ║   ${BIRed}[${BIWhite}02${BIRed}]${BIWhite} Permanent DNS                                     ${BIRed}║${NC}"
+echo -e "${BIRed} ║   ${BIRed}[${BIWhite}03${BIRed}]${BIWhite} Reset DNS To Default                              ${BIRed}║${NC}"
+echo -e "${BIRed} ║   ${BIRed}[${BIWhite}04${BIRed}]${BIWhite} Update resolv.conf Latest                         ${BIRed}║${NC}"
+echo -e "${BIRed} ║   ${BIRed}[${BIWhite} x${BIRed}]${BIWhite} Back To Main Menu                                 ${BIRed}║${NC}"
+echo -e "${BIRed} ╚══════════════════════════════════════════════════════════╝${NC}"
+echo -e "     ${BIYellow}Press x or [ Ctrl+C ] • To-${BIWhite}Exit${NC}"
 echo ""
-echo -e "\033[1;37mPress [ Ctrl+C ] • To-Exit-Script\033[0m"
-echo ""
-read -p "Select From Options [ 1 - 5 ] :  " dns
+read -p " Select From Options [1-4 or x] : " dns
 echo -e ""
 case $dns in
-1)
+1|01)
 clear && printf '\033[3J'
 echo -e "\033[1;37mTemporary DNS - Back To Default DNS After Rebooting VPS\033[0m"
 echo ""
@@ -59,13 +62,13 @@ sleep 1
 clear && printf '\033[3J'
 dns
 ;;
-2)
+2|02)
 clear && printf '\033[3J'
 echo ""
-read -p "Please Insert DNS : " dns2
+read -p " Please Insert DNS : " dns2
 if [ -z $dns2 ]; then
 echo ""
-echo "Please Insert DNS !"
+echo -e " ${BIRed}Please Insert DNS !${NC}"
 sleep 1
 clear && printf '\033[3J'
 dns
@@ -79,40 +82,40 @@ echo "nameserver $dns2" >> /etc/resolv.conf
 echo "nameserver $dns2" >> /etc/resolvconf/resolv.conf.d/head
 systemctl restart resolvconf.service
 echo ""
-echo -e "\e[032;1mDNS $dns2 sucessfully insert in VPS\e[0m"
+echo -e " ${BIGreen}DNS $dns2 sucessfully insert in VPS${NC}"
 echo ""
 cat /etc/resolvconf/resolv.conf.d/head
 sleep 1
 clear && printf '\033[3J'
 dns
 ;;
-3)
+3|03)
 clear && printf '\033[3J'
 echo ""
-read -p "Reset To Default DNS [Y/N]: " -e answer
+read -p " Reset To Default DNS [Y/N] : " -e answer
 if [ "$answer" = 'y' ] || [ "$answer" = 'Y' ]; then
 rm /root/dns
 echo ""
-echo -e "[ ${G}INFO${NC} ] Delete Resolv.conf DNS"
+echo -e " [ ${BIGreen}INFO${NC} ] Delete Resolv.conf DNS"
 echo "nameserver 8.8.8.8" > /etc/resolv.conf
 sleep 1
-echo -e "[ ${G}INFO${NC} ] Delete Resolv.conf.d/head DNS"
+echo -e " [ ${BIGreen}INFO${NC} ] Delete Resolv.conf.d/head DNS"
 echo "nameserver 8.8.8.8" > /etc/resolvconf/resolv.conf.d/head
 sleep 1
 else if [ "$answer" = 'n' ] || [ "$answer" = 'N' ]; then
 echo -e ""
-echo -e "[ ${G}INFO${NC} ] Operation Cancelled By User"
+echo -e " [ ${BIYellow}INFO${NC} ] Operation Cancelled By User"
 sleep 1
 fi
 fi
 clear && printf '\033[3J'
 dns
 ;;
-4)
+4|04)
 clear && printf '\033[3J'
 apt install resolvconf
 ;;
-5)
+5|05|x|X)
 clear && printf '\033[3J'
 menu
 ;;

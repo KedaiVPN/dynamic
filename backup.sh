@@ -262,16 +262,15 @@ Semua konfigurasi rclone (dr, dr1, dr2, dr3, dr4) gagal mengupload file backup, 
 fi
 
 clear && printf '\033[3J'
-echo -e "\033[1;37mVPS Data Backup By Kedai SSH\033[0m
-\033[1;37mWebsite  : https://monitoring.kedaivpn.my.id\033[0m"
-echo ""
-echo "Please Copy Link/Id File Below & Save In Notepad"
-echo ""
-echo -e "Your VPS IP ( \033[1;37m$IP\033[0m )"
-echo ""
-echo -e "\033[1;37m$link\033[0m"
-echo ""
-echo "If you want to restore data, please enter the link/Id file above"
+echo -e "${BIRed} ╔══════════════════════════════════════════════════════════╗${NC}"
+echo -e "${BIRed} ║            ${BIWhite}${UWhite}> VPS DATA BACKUP SUMMARY <${NC}                   ${BIRed}║${NC}"
+echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}"
+echo -e " ${BIYellow}VPS IP   : ${BIWhite}$IP${NC}"
+echo -e " ${BIYellow}Domain   : ${BIWhite}$domain${NC}"
+echo -e " ${BIYellow}Link/ID  : ${BICyan}$link${NC}"
+echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}"
+echo -e " ${BIWhite}Copy Link/ID above to restore data on a new VPS.${NC}"
+echo -e "${BIRed} ╚══════════════════════════════════════════════════════════╝${NC}"
 rm -rf /root/backup
 rm -f /root/$IP-$date-$domain-blueblue.zip
 echo ""

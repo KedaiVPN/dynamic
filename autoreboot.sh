@@ -83,125 +83,102 @@ echo '/sbin/shutdown -r now' >> /usr/bin/reboot
 chmod +x /usr/bin/reboot
 fi
 
-echo -e ""
-echo -e "------------------------------------" | lolcat
-echo -e "             AUTO REBOOT"
-echo -e "------------------------------------" | lolcat
-echo -e ""
-echo -e "    1)  Auto Reboot 30 Minutes"
-echo -e "    2)  Auto Reboot 1 Hours"
-echo -e "    3)  Auto Reboot 12 Hours"
-echo -e "    4)  Auto Reboot 24 Hours"
-echo -e "    5)  Auto Reboot 1 Weeks"
-echo -e "    6)  Auto Reboot 1 Month"
-echo -e "    7)  Turn Off Auto Reboot"
-echo -e ""
-echo -e "------------------------------------" | lolcat
-echo -e "    x)   MENU"
-echo -e "------------------------------------" | lolcat
-echo -e ""
-read -p "     Please Input Number  [1-7 or x] :  "  autoreboot
+echo -e "${BIRed} ╔══════════════════════════════════════════════════════════╗${NC}"
+echo -e "${BIRed} ║                    ${BIWhite}${UWhite}> AUTO REBOOT MENU <${NC}                  ${BIRed}║${NC}"
+echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}"
+echo -e "${BIRed} ║   ${BIRed}[${BIWhite}01${BIRed}]${BIWhite} Auto Reboot 30 Minutes                            ${BIRed}║${NC}"
+echo -e "${BIRed} ║   ${BIRed}[${BIWhite}02${BIRed}]${BIWhite} Auto Reboot 1 Hour                                ${BIRed}║${NC}"
+echo -e "${BIRed} ║   ${BIRed}[${BIWhite}03${BIRed}]${BIWhite} Auto Reboot 12 Hours                              ${BIRed}║${NC}"
+echo -e "${BIRed} ║   ${BIRed}[${BIWhite}04${BIRed}]${BIWhite} Auto Reboot 24 Hours                              ${BIRed}║${NC}"
+echo -e "${BIRed} ║   ${BIRed}[${BIWhite}05${BIRed}]${BIWhite} Auto Reboot 1 Week                                ${BIRed}║${NC}"
+echo -e "${BIRed} ║   ${BIRed}[${BIWhite}06${BIRed}]${BIWhite} Auto Reboot 1 Month                               ${BIRed}║${NC}"
+echo -e "${BIRed} ║   ${BIRed}[${BIWhite}07${BIRed}]${BIWhite} Turn Off Auto Reboot                              ${BIRed}║${NC}"
+echo -e "${BIRed} ║   ${BIRed}[${BIWhite} x${BIRed}]${BIWhite} Back To Menu                                      ${BIRed}║${NC}"
+echo -e "${BIRed} ╚══════════════════════════════════════════════════════════╝${NC}"
+echo -e "     ${BIYellow}Press x or [ Ctrl+C ] • To-${BIWhite}Exit${NC}"
+echo ""
+read -p " Please Input Number [1-7 or x] : " autoreboot
 echo -e ""
 case $autoreboot in
-1)
+1|01)
 echo "*/30 * * * * root /usr/bin/reboot" > /etc/cron.d/auto_reboot && chmod +x /etc/cron.d/auto_reboot
 echo "" > /root/log-reboot.txt
-echo -e ""
-echo -e "======================================"
-echo -e ""
-echo -e "      AutoReboot : On"
-echo -e "      AutoReboot Every : 30 Minutes"
-echo -e ""
-echo -e "======================================"
+echo -e "${BIRed} ╔══════════════════════════════════════════════════════════╗${NC}"
+echo -e "${BIRed} ║  ${BIYellow}AutoReboot       : ${BIGreen}ON${NC}                                   ${BIRed}║${NC}"
+echo -e "${BIRed} ║  ${BIYellow}AutoReboot Every : ${BICyan}30 Minutes${NC}                           ${BIRed}║${NC}"
+echo -e "${BIRed} ╚══════════════════════════════════════════════════════════╝${NC}"
 service cron reload >/dev/null 2>&1
 service cron restart >/dev/null 2>&1
 ;;
-2)
+2|02)
 echo "0 * * * * root /usr/bin/reboot" > /etc/cron.d/auto_reboot && chmod +x /etc/cron.d/auto_reboot
 echo "" > /root/log-reboot.txt
-echo -e ""
-echo -e "======================================"
-echo -e ""
-echo -e "      AutoReboot : On"
-echo -e "      AutoReboot Every : 1 Hours"
-echo -e ""
-echo -e "======================================"
+echo -e "${BIRed} ╔══════════════════════════════════════════════════════════╗${NC}"
+echo -e "${BIRed} ║  ${BIYellow}AutoReboot       : ${BIGreen}ON${NC}                                   ${BIRed}║${NC}"
+echo -e "${BIRed} ║  ${BIYellow}AutoReboot Every : ${BICyan}1 Hour${NC}                               ${BIRed}║${NC}"
+echo -e "${BIRed} ╚══════════════════════════════════════════════════════════╝${NC}"
 service cron reload >/dev/null 2>&1
 service cron restart >/dev/null 2>&1
 ;;
-3)
+3|03)
 echo "0 */12 * * * root /usr/bin/reboot" > /etc/cron.d/auto_reboot && chmod +x /etc/cron.d/auto_reboot
 echo "" > /root/log-reboot.txt
-echo -e ""
-echo -e "======================================"
-echo -e ""
-echo -e "      AutoReboot : On"
-echo -e "      AutoReboot Every : 12 Hours"
-echo -e ""
-echo -e "======================================"
+echo -e "${BIRed} ╔══════════════════════════════════════════════════════════╗${NC}"
+echo -e "${BIRed} ║  ${BIYellow}AutoReboot       : ${BIGreen}ON${NC}                                   ${BIRed}║${NC}"
+echo -e "${BIRed} ║  ${BIYellow}AutoReboot Every : ${BICyan}12 Hours${NC}                             ${BIRed}║${NC}"
+echo -e "${BIRed} ╚══════════════════════════════════════════════════════════╝${NC}"
 service cron reload >/dev/null 2>&1
 service cron restart >/dev/null 2>&1
 ;;
-4)
+4|04)
 echo "0 0 * * * root /usr/bin/reboot" > /etc/cron.d/auto_reboot && chmod +x /etc/cron.d/auto_reboot
 echo "" > /root/log-reboot.txt
-echo -e ""
-echo -e "======================================"
-echo -e ""
-echo -e "      AutoReboot : On"
-echo -e "      AutoReboot Every : 24 Hours"
-echo -e ""
-echo -e "======================================"
+echo -e "${BIRed} ╔══════════════════════════════════════════════════════════╗${NC}"
+echo -e "${BIRed} ║  ${BIYellow}AutoReboot       : ${BIGreen}ON${NC}                                   ${BIRed}║${NC}"
+echo -e "${BIRed} ║  ${BIYellow}AutoReboot Every : ${BICyan}24 Hours${NC}                             ${BIRed}║${NC}"
+echo -e "${BIRed} ╚══════════════════════════════════════════════════════════╝${NC}"
 service cron reload >/dev/null 2>&1
 service cron restart >/dev/null 2>&1
 ;;
-5)
+5|05)
 echo "0 0 */7 * * root /usr/bin/reboot" > /etc/cron.d/auto_reboot && chmod +x /etc/cron.d/auto_reboot
 echo "" > /root/log-reboot.txt
-echo -e ""
-echo -e "======================================"
-echo -e ""
-echo -e "      AutoReboot : On"
-echo -e "      AutoReboot Every : 1 Weeks"
-echo -e ""
-echo -e "======================================"
+echo -e "${BIRed} ╔══════════════════════════════════════════════════════════╗${NC}"
+echo -e "${BIRed} ║  ${BIYellow}AutoReboot       : ${BIGreen}ON${NC}                                   ${BIRed}║${NC}"
+echo -e "${BIRed} ║  ${BIYellow}AutoReboot Every : ${BICyan}1 Week${NC}                               ${BIRed}║${NC}"
+echo -e "${BIRed} ╚══════════════════════════════════════════════════════════╝${NC}"
 service cron reload >/dev/null 2>&1
 service cron restart >/dev/null 2>&1
 ;;
-6)
+6|06)
 echo "0 0 1 * * root /usr/bin/reboot" > /etc/cron.d/auto_reboot && chmod +x /etc/cron.d/auto_reboot
 echo "" > /root/log-reboot.txt
-echo -e ""
-echo -e "======================================"
-echo -e ""
-echo -e "      AutoReboot : On"
-echo -e "      AutoReboot Every : 1 Mount"
-echo -e ""
-echo -e "======================================"
+echo -e "${BIRed} ╔══════════════════════════════════════════════════════════╗${NC}"
+echo -e "${BIRed} ║  ${BIYellow}AutoReboot       : ${BIGreen}ON${NC}                                   ${BIRed}║${NC}"
+echo -e "${BIRed} ║  ${BIYellow}AutoReboot Every : ${BICyan}1 Month${NC}                              ${BIRed}║${NC}"
+echo -e "${BIRed} ╚══════════════════════════════════════════════════════════╝${NC}"
 service cron reload >/dev/null 2>&1
 service cron restart >/dev/null 2>&1
 ;;
-7)
+7|07)
 rm -fr /etc/cron.d/auto_reboot
 sed -i '/root reboot/d' /etc/crontab
 sed -i '/root \/usr\/bin\/reboot/d' /etc/crontab
 echo "" > /root/log-reboot.txt
-echo -e ""
-echo -e "======================================"
-echo -e ""
-echo -e "      AutoReboot Turned Off"
-echo -e ""
-echo -e "======================================"
+echo -e "${BIRed} ╔══════════════════════════════════════════════════════════╗${NC}"
+echo -e "${BIRed} ║  ${BIYellow}AutoReboot       : ${BIRed}OFF${NC}                                  ${BIRed}║${NC}"
+echo -e "${BIRed} ╚══════════════════════════════════════════════════════════╝${NC}"
 service cron reload >/dev/null 2>&1
 service cron restart >/dev/null 2>&1
 ;;
-x)
+x|X)
 menu
 ;;
 *)
-echo "Please enter an correct number"
+echo -e " ${BIRed}Please enter a correct number${NC}"
 ;;
 esac
-read -n 1 -s -r -p "Press any key to back on menu"
+echo ""
+read -n 1 -s -r -p " Press any key to back on menu"
 
 menu
