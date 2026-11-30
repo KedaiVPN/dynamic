@@ -90,8 +90,8 @@ lock_file="/etc/xray/limit/lock-$protocol"
 ip_limit_file="/etc/xray/limit/ip-$protocol"
 iplock_file="/etc/xray/limit/iplock-$protocol"
 lastunlock_file="/etc/xray/limit/lastunlock-$protocol"
-touch "$limit_file" "$lock_file" "$ip_limit_file" "$iplock_file" "$lastunlock_file"
-sed -i "/^$user /d" "$limit_file" "$lock_file" "$ip_limit_file" "$iplock_file" "$lastunlock_file"
+touch "$limit_file" "$lock_file" "$ip_limit_file" "$iplock_file" "$lastunlock_file" "/etc/xray/limit/warn-$protocol"
+sed -i "/^$user /d" "$limit_file" "$lock_file" "$ip_limit_file" "$iplock_file" "$lastunlock_file" "/etc/xray/limit/warn-$protocol"
 
 if [[ -z "$iplimit" || ! "$iplimit" =~ ^[0-9]+$ ]]; then iplimit="0"; fi
 echo "$user $uuid $exp_date $quota 0" >> "$limit_file"

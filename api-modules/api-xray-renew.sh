@@ -158,8 +158,8 @@ if [[ -f "$lock_file" ]] && grep -q "^$user " "$lock_file"; then
     sed -i "/^$user /d" "$lock_file"
 elif [[ -f "$iplock_file" ]] && grep -q "^$user " "$iplock_file"; then
     uuid=$(grep "^$user " "$iplock_file" | awk '{print $2}')
-    sed -i "/^$user /d" "$iplock_file" "$lastunlock_file"
-    echo "$user $(date +%s)" >> "$lastunlock_file"
+    sed -i "/^$user /d" "$iplock_file" "$lastunlock_file" "${limit_dir}/warn-${protocol}" 2>/dev/null || true
+    echo "$(date '+%Y-%m-%d %H:%M:%S') $protocol $user unlocked (renewed)" >> /root/log-xray-iplock.txt
     case $protocol in
         vmess)
             sed -i '/#vmess$/a\#vms '"$user $new_exp_date"'\

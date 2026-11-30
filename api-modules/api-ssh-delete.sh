@@ -23,6 +23,7 @@ if ! userdel -f "$user" >/dev/null 2>&1; then
 fi
 sed -i "/^$user ssh /d" /etc/expired-users.db
 sed -i "/^$user /d" /etc/ssh/limit-user.conf
+rm -f "/tmp/lock-$user" "/run/ssh-autokill/$user.unlock" "/run/ssh-autokill/$user.warn" 2>/dev/null || true
 
 cat <<EOF
 {

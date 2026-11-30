@@ -1,14 +1,14 @@
 #!/bin/bash
 
 # // License Checking
-if [ -f /usr/local/bin/cek-lisensi ]; then
+if [ -z "${RUN_LOCK_DIR:-}" ] && [ -f /usr/local/bin/cek-lisensi ]; then
     /usr/local/bin/cek-lisensi --check-only || exit 1
 fi
 
-# Autokill User SSH Multi-Login (Inbound Socket + Process Owner + Session Grace + Auto-Unlock)
+# Autokill User SSH Multi-Login (5m Scan Interval + 2-Strike Warn/Lock + IP Log + Auto-Unlock)
 # Only counts authenticated inbound SSH/Dropbear connections (ignores outbound tunnel sockets),
-# deduplicates real client IPs, and applies a session-age grace window so single-login reconnects
-# are not falsely locked while genuine multi-login sessions are locked for the configured duration.
+# deduplicates real client IPs, applies a session-age grace window, warns on first violation,
+# and locks only if multi-login persists on the next 5-minute check.
 
 case ":$PATH:" in
     *:/usr/sbin:*) ;;
@@ -22,16 +22,21 @@ fi
 # Configuration (allow overrides for testing)
 DEFAULT_LIMIT="${DEFAULT_LIMIT:-1}"
 DEFAULT_DURATION="${DEFAULT_DURATION:-5}"
-COOLDOWN_SEC="${COOLDOWN_SEC:-300}"
+SCAN_INTERVAL_SEC="${SCAN_INTERVAL_SEC:-300}"
+SCAN_GRACE_SEC="${SCAN_GRACE_SEC:-5}"
+WARN_TTL_SEC="${WARN_TTL_SEC:-900}"
 MIN_SESSION_AGE_SEC="${MIN_SESSION_AGE_SEC:-75}"
 LIMIT_FILE="${LIMIT_FILE:-/etc/ssh/limit-user.conf}"
 DURATION_FILE="${DURATION_FILE:-/etc/ssh/autokill-duration.conf}"
 LOG_FILE="${LOG_FILE:-/root/log-limit.txt}"
 WS_LOG_FILE="${WS_LOG_FILE:-/var/log/ws-stunnel.log}"
 RUN_LOCK_DIR="${RUN_LOCK_DIR:-/run/ssh-autokill}"
+LASTSCAN_FILE="${LASTSCAN_FILE:-$RUN_LOCK_DIR/lastscan}"
 DROPBEAR_JOURNAL_LINES="${DROPBEAR_JOURNAL_LINES:-5000}"
+NOW_EPOCH="${NOW_EPOCH:-}"
 
 mkdir -p "$RUN_LOCK_DIR" 2>/dev/null || true
+mkdir -p "$(dirname "$LASTSCAN_FILE")" "$(dirname "$LOG_FILE")" 2>/dev/null || true
 
 # --- Helper Functions ---
 get_duration() {
@@ -66,8 +71,19 @@ normalize_ip() {
     echo "$ip"
 }
 
-# --- Phase 0: Unlock any accounts whose lock duration has expired ---
-now_epoch=$(date +%s)
+format_ts() {
+    date -d "@$1" '+%Y-%m-%d %H:%M:%S' 2>/dev/null || date +"%Y-%m-%d %X"
+}
+
+if [[ "$NOW_EPOCH" =~ ^[0-9]+$ ]]; then
+    now_epoch="$NOW_EPOCH"
+else
+    now_epoch=$(date +%s)
+fi
+
+declare -A JUST_UNLOCKED
+
+# --- Phase 0: Unlock any accounts whose lock duration has expired (runs every minute via cron) ---
 if [ -d "$RUN_LOCK_DIR" ]; then
     for unlock_file in "$RUN_LOCK_DIR"/*.unlock; do
         [ -e "$unlock_file" ] || continue
@@ -75,14 +91,25 @@ if [ -d "$RUN_LOCK_DIR" ]; then
         unlock_at=$(awk 'NF{print $1; exit}' "$unlock_file" 2>/dev/null)
         if [[ "$unlock_at" =~ ^[0-9]+$ ]] && [ "$now_epoch" -ge "$unlock_at" ]; then
             usermod -U "$locked_user" >/dev/null 2>&1 || true
-            echo "$now_epoch" > "$RUN_LOCK_DIR/$locked_user.lastunlock"
-            rm -f "$unlock_file" "/tmp/lock-$locked_user"
-            if [ -f "$LOG_FILE" ]; then
-                sed -i "/ - $locked_user - /d" "$LOG_FILE" 2>/dev/null || true
-            fi
+            rm -f "$unlock_file" "/tmp/lock-$locked_user" "$RUN_LOCK_DIR/$locked_user.warn"
+            JUST_UNLOCKED["$locked_user"]=1
+            echo "$(format_ts "$now_epoch") - $locked_user - UNLOCKED (autolock expired)" >> "$LOG_FILE"
         fi
     done
 fi
+
+# --- Gate Multi-Login Scan to every 5 minutes (default 300s) ---
+if [ -r "$LASTSCAN_FILE" ]; then
+    last_scan=$(tr -dc '0-9' < "$LASTSCAN_FILE" 2>/dev/null || true)
+    scan_threshold=$((SCAN_INTERVAL_SEC - SCAN_GRACE_SEC))
+    if [ "$scan_threshold" -lt 0 ]; then
+        scan_threshold=0
+    fi
+    if [[ "$last_scan" =~ ^[0-9]+$ ]] && [ "$now_epoch" -ge "$last_scan" ] && [ "$((now_epoch - last_scan))" -lt "$scan_threshold" ]; then
+        exit 0
+    fi
+fi
+printf '%s\n' "$now_epoch" > "$LASTSCAN_FILE"
 
 # --- Phase 1: Build WS-Tunnel Real IP Map (handles CONNECT & DISCONNECT) ---
 declare -A PORT_TO_REAL_IP
@@ -164,6 +191,7 @@ load_dropbear_logs() {
 declare -A SEEN_SESSIONS
 declare -A USER_MATURE_KEYS
 declare -A USER_MATURE_COUNT
+declare -A USER_MATURE_IPS
 declare -A USER_ALL_PIDS
 
 add_pid_for_user() {
@@ -269,35 +297,46 @@ while read -r state _ _ local_addr remote_addr proc_info; do
 
     if is_loopback_ip "$real_ip"; then
         device_key="${user}|loop|${sock_key}"
+        display_ip="127.0.0.1:${remote_port}"
     else
         device_key="${user}|ip|${real_ip}"
+        display_ip="${real_ip}"
     fi
 
     if [ -z "${USER_MATURE_KEYS[$device_key]:-}" ]; then
         USER_MATURE_KEYS["$device_key"]=1
         USER_MATURE_COUNT["$user"]=$(( ${USER_MATURE_COUNT[$user]:-0} + 1 ))
+        if [ -n "${USER_MATURE_IPS[$user]:-}" ]; then
+            USER_MATURE_IPS["$user"]="${USER_MATURE_IPS[$user]}, ${display_ip}"
+        else
+            USER_MATURE_IPS["$user"]="${display_ip}"
+        fi
     fi
 done < <(ss -H -tnp 2>/dev/null)
 
-# --- Phase 4: Enforce Limits ---
+# --- Phase 4: Clear stale warnings for users back within limit ---
+for wf in "$RUN_LOCK_DIR"/*.warn; do
+    [ -e "$wf" ] || continue
+    w_user=$(basename "$wf" .warn)
+    w_count="${USER_MATURE_COUNT[$w_user]:-0}"
+    w_limit=$(get_limit "$w_user")
+    if [ "$w_count" -le "$w_limit" ]; then
+        rm -f "$wf"
+    fi
+done
+
+# --- Phase 5: Enforce Limits (2-Strike: Warn on 1st check, Lock on 2nd check) ---
 duration=$(get_duration)
 
 for user in "${!USER_MATURE_COUNT[@]}"; do
+    [ -n "${JUST_UNLOCKED[$user]:-}" ] && continue
     count="${USER_MATURE_COUNT[$user]}"
     limit=$(get_limit "$user")
 
     if [ "$count" -gt "$limit" ]; then
         lock_file="/tmp/lock-$user"
         unlock_file="$RUN_LOCK_DIR/$user.unlock"
-
-        # Post-unlock cooldown (default 5 minutes): prevent immediate re-lock after auto/manual unlock
-        lastunlock_file="$RUN_LOCK_DIR/$user.lastunlock"
-        if [ -f "$lastunlock_file" ]; then
-            last_unlock_at=$(awk 'NF{print $1; exit}' "$lastunlock_file" 2>/dev/null)
-            if [[ "$last_unlock_at" =~ ^[0-9]+$ ]] && [ "$(( $(date +%s) - last_unlock_at ))" -lt "$COOLDOWN_SEC" ]; then
-                continue
-            fi
-        fi
+        warn_file="$RUN_LOCK_DIR/$user.warn"
 
         # Cleanup stale lock marker if admin unlocked outside tendang
         if [ -f "$lock_file" ] && ! passwd -S "$user" 2>/dev/null | awk '{print $2}' | grep -q "L"; then
@@ -308,15 +347,28 @@ for user in "${!USER_MATURE_COUNT[@]}"; do
         # Otherwise each cron pass produces duplicate history for the same lock.
         if passwd -S "$user" 2>/dev/null | awk '{print $2}' | grep -q "L"; then
             # Ensure lingering active sessions of already-locked user are terminated
+            rm -f "$warn_file"
             pids_to_kill="${USER_ALL_PIDS[$user]:-}"
             if [ -n "$pids_to_kill" ]; then
                 kill -9 $pids_to_kill >/dev/null 2>&1 || true
             fi
-        else
-            date_log=$(date +"%Y-%m-%d %X")
-            echo "$date_log - $user - $count IPs (Limit: $limit) - LOCKED" >> "$LOG_FILE"
+            continue
+        fi
+
+        date_log=$(format_ts "$now_epoch")
+        ips_str="${USER_MATURE_IPS[$user]:-unknown}"
+
+        warn_ts=""
+        if [ -r "$warn_file" ]; then
+            warn_ts=$(awk 'NF{print $1; exit}' "$warn_file" 2>/dev/null)
+        fi
+
+        if [[ "$warn_ts" =~ ^[0-9]+$ ]] && [ "$now_epoch" -gt "$warn_ts" ] && [ "$((now_epoch - warn_ts))" -le "$WARN_TTL_SEC" ]; then
+            # Strike 2: Persistent multi-login -> LOCK & KILL
+            rm -f "$warn_file"
+            echo "$date_log - $user - $count IPs (Limit: $limit) - LOCKED ($ips_str)" >> "$LOG_FILE"
             touch "$lock_file"
-            echo $(( $(date +%s) + duration * 60 )) > "$unlock_file"
+            echo $(( now_epoch + duration * 60 )) > "$unlock_file"
             usermod -L "$user" >/dev/null 2>&1 || true
 
             # Kill all active SSH/Dropbear PIDs belonging to this user
@@ -325,8 +377,14 @@ for user in "${!USER_MATURE_COUNT[@]}"; do
                 kill -9 $pids_to_kill >/dev/null 2>&1 || true
             fi
 
-            # Schedule Unlock
-            (sleep $((duration * 60)) && usermod -U "$user" >/dev/null 2>&1 && mkdir -p "$RUN_LOCK_DIR" && date +%s > "$RUN_LOCK_DIR/$user.lastunlock" && rm -f "$lock_file" "$unlock_file" && sed -i "/ - $user - /d" "$LOG_FILE" 2>/dev/null || true) >/dev/null 2>&1 &
+            # Schedule Unlock (skipped in deterministic NOW_EPOCH test mode)
+            if [ -z "$NOW_EPOCH" ]; then
+                (sleep $((duration * 60)) && usermod -U "$user" >/dev/null 2>&1 && rm -f "$lock_file" "$unlock_file" "$warn_file" && echo "$(date '+%Y-%m-%d %H:%M:%S') - $user - UNLOCKED (autolock expired)" >> "$LOG_FILE" 2>/dev/null || true) >/dev/null 2>&1 &
+            fi
+        else
+            # Strike 1: Record warning only, let user stay connected until next 5m check
+            echo "$now_epoch" > "$warn_file"
+            echo "$date_log - $user - $count IPs (Limit: $limit) - WARN ($ips_str)" >> "$LOG_FILE"
         fi
     fi
 done

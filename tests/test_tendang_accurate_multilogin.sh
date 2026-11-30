@@ -13,8 +13,10 @@ echo "5" > "$TMP/autokill-duration.conf"
 : > "$TMP/actions.log"
 
 # Spawn a dummy long-lived child process we can let tendang kill in scenario 5
-real_kill_pid=$(python3 -c 'import subprocess; p = subprocess.Popen(["sleep", "30"]); print(p.pid)')
-real_kill_pid2=$(python3 -c 'import subprocess; p = subprocess.Popen(["sleep", "30"]); print(p.pid)')
+sleep 30 >/dev/null 2>&1 &
+real_kill_pid=$!
+sleep 30 >/dev/null 2>&1 &
+real_kill_pid2=$!
 trap 'kill -9 "$real_kill_pid" "$real_kill_pid2" 2>/dev/null || true; rm -rf "$TMP"' EXIT
 
 cat > "$TMP/bin/id" <<'EOF'
@@ -66,11 +68,15 @@ export DURATION_FILE="$TMP/autokill-duration.conf"
 export LOG_FILE="$TMP/log-limit.txt"
 export WS_LOG_FILE="$TMP/ws-stunnel.log"
 export RUN_LOCK_DIR="$TMP/run"
+export LASTSCAN_FILE="$TMP/run/lastscan"
 export DEFAULT_LIMIT=1
 export MIN_SESSION_AGE_SEC=75
 
+T0=$(date -d "2026-11-30 12:00:00" +%s)
+
 run_tendang() {
-    PATH="$TMP/bin:$PATH" bash "$REPO_ROOT/tendang.sh"
+    local now_ep="${1:-$T0}"
+    NOW_EPOCH="$now_ep" PATH="$TMP/bin:$PATH" bash "$REPO_ROOT/tendang.sh"
 }
 
 # --- Scenario 1-4: Should NOT lock any user ---
@@ -112,14 +118,14 @@ PEOF
 EOF
 chmod +x "$TMP/bin/ss" "$TMP/bin/ps"
 
-run_tendang
+run_tendang "$T0"
 if [[ -s "$TMP/actions.log" ]] || [[ -s "$TMP/log-limit.txt" ]]; then
     echo "FAIL: single-login / same-IP / grace-period user was falsely locked!"
     cat "$TMP/actions.log" "$TMP/log-limit.txt"
     exit 1
 fi
 
-# --- Scenario 5: Genuine multi-login (2 mature sessions >= 75s on loopback) MUST lock & kill ---
+# --- Scenario 5: Genuine multi-login (2 mature sessions >= 75s on loopback) -> 5m 2-Strike (WARN on 1st, LOCK on 2nd) ---
 cat > "$TMP/bin/ss" <<EOF
 #!/bin/bash
 if [[ "\$*" == *"-tlnp"* ]]; then
@@ -141,17 +147,57 @@ PEOF
 EOF
 chmod +x "$TMP/bin/ss" "$TMP/bin/ps"
 
-run_tendang
-grep -q '^usermod -L abuser$' "$TMP/actions.log" || { echo "FAIL: abuser not locked"; exit 1; }
-grep -q ' - abuser - 2 IPs (Limit: 1) - LOCKED$' "$TMP/log-limit.txt" || { echo "FAIL: lock not logged"; exit 1; }
-[[ -f "$TMP/run/abuser.unlock" ]] || { echo "FAIL: unlock metadata missing"; exit 1; }
-if kill -0 "$real_kill_pid" 2>/dev/null || kill -0 "$real_kill_pid2" 2>/dev/null; then
-    echo "FAIL: abuser PIDs were not killed!"
+# 5a. At T0 + 60s (< 5m interval): scan throttled -> neither WARN nor LOCK
+run_tendang "$((T0 + 60))"
+if [[ -s "$TMP/actions.log" ]] || [[ -s "$TMP/log-limit.txt" ]]; then
+    echo "FAIL: tendang scanned before 5m interval elapsed"
     exit 1
 fi
 
-# --- Scenario 6: Expired unlock metadata triggers automatic unlock in Phase 0 ---
-echo $(( $(date +%s) - 5 )) > "$TMP/run/abuser.unlock"
+# 5b. At T0 + 300s (Check 1): Strike 1 -> WARN with IPs logged, NOT locked or killed yet
+T_WARN=$((T0 + 300))
+run_tendang "$T_WARN"
+if grep -q '^usermod -L abuser$' "$TMP/actions.log"; then
+    echo "FAIL: abuser should only be WARNED on Strike 1, not locked immediately"
+    exit 1
+fi
+[[ -f "$TMP/run/abuser.warn" ]] || { echo "FAIL: abuser.warn missing on Strike 1"; exit 1; }
+grep -q ' - abuser - 2 IPs (Limit: 1) - WARN (127\.0\.0\.1:51001, 127\.0\.0\.1:51002)$' "$TMP/log-limit.txt" || {
+    echo "FAIL: WARN with IPs not logged"
+    cat "$TMP/log-limit.txt"
+    exit 1
+}
+if ! kill -0 "$real_kill_pid" 2>/dev/null || ! kill -0 "$real_kill_pid2" 2>/dev/null; then
+    echo "FAIL: abuser PIDs should NOT be killed on Strike 1 WARN!"
+    exit 1
+fi
+
+# 5c. At T0 + 360s (< 5m after warn): throttled -> still NOT locked
+run_tendang "$((T_WARN + 60))"
+if grep -q '^usermod -L abuser$' "$TMP/actions.log"; then
+    echo "FAIL: abuser locked before next 5m scan"
+    exit 1
+fi
+
+# 5d. At T_WARN + 300s (Check 2): Strike 2 -> LOCK & KILL, IPs logged!
+T_LOCK=$((T_WARN + 300))
+run_tendang "$T_LOCK"
+grep -q '^usermod -L abuser$' "$TMP/actions.log" || { echo "FAIL: abuser not locked on Strike 2"; exit 1; }
+grep -q ' - abuser - 2 IPs (Limit: 1) - LOCKED (127\.0\.0\.1:51001, 127\.0\.0\.1:51002)$' "$TMP/log-limit.txt" || {
+    echo "FAIL: LOCKED with IPs not logged"
+    cat "$TMP/log-limit.txt"
+    exit 1
+}
+[[ -f "$TMP/run/abuser.unlock" ]] || { echo "FAIL: unlock metadata missing"; exit 1; }
+[[ ! -f "$TMP/run/abuser.warn" ]] || { echo "FAIL: warn file not cleared after lock"; exit 1; }
+if kill -0 "$real_kill_pid" 2>/dev/null || kill -0 "$real_kill_pid2" 2>/dev/null; then
+    echo "FAIL: abuser PIDs were not killed on Strike 2!"
+    exit 1
+fi
+
+# --- Scenario 6: Expired unlock metadata triggers automatic unlock in Phase 0 even between 5m ticks ---
+T_UNLOCK=$((T_LOCK + 360))
+echo $(( T_UNLOCK - 5 )) > "$TMP/run/abuser.unlock"
 cat > "$TMP/bin/ss" <<'EOF'
 #!/bin/bash
 if [[ "$*" == *"-tlnp"* ]]; then
@@ -160,10 +206,10 @@ fi
 EOF
 chmod +x "$TMP/bin/ss"
 
-run_tendang
+run_tendang "$T_UNLOCK"
 grep -q '^usermod -U abuser$' "$TMP/actions.log" || { echo "FAIL: expired lock was not auto-unlocked"; exit 1; }
 [[ ! -f "$TMP/run/abuser.unlock" ]] || { echo "FAIL: unlock file not removed after unlock"; exit 1; }
-! grep -q 'abuser' "$TMP/log-limit.txt" || { echo "FAIL: log-limit entry not cleared on unlock"; exit 1; }
+grep -q ' - abuser - UNLOCKED (autolock expired)$' "$TMP/log-limit.txt" || { echo "FAIL: UNLOCKED not logged in log-limit.txt"; exit 1; }
 
 # Verify sshd_config keepalive tuning in update.sh and ssh-vpn.sh & typo fix in menu-ssh.sh
 grep -q 'ClientAliveInterval 20' "$REPO_ROOT/update.sh"
@@ -220,12 +266,13 @@ grep -qE '^wsuser[[:space:]]+\| 182\.1\.2\.3$' <<< "$cek_out" || { echo "FAIL: w
 grep -qE '^dropuser[[:space:]]+\| 127\.0\.0\.1$' <<< "$cek_out" || { echo "FAIL: dropuser missing in cek()"; echo "$cek_out"; exit 1; }
 ! grep -qE '^root[[:space:]]+\|' <<< "$cek_out" || { echo "FAIL: root should not appear in cek()"; echo "$cek_out"; exit 1; }
 
-# --- Scenario 8: 5-minute post-unlock cooldown prevents immediate SSH re-lock ---
+# --- Scenario 8: Post-unlock natural 2-strike (WARN first at next 5m scan, LOCK on following 5m scan) + transient warn clear ---
 : > "$TMP/actions.log"
 : > "$TMP/log-limit.txt"
-[[ -f "$TMP/run/abuser.lastunlock" ]] || { echo "FAIL: abuser.lastunlock not recorded on unlock"; exit 1; }
-cd_pid1=$(python3 -c 'import subprocess; p = subprocess.Popen(["sleep", "30"]); print(p.pid)')
-cd_pid2=$(python3 -c 'import subprocess; p = subprocess.Popen(["sleep", "30"]); print(p.pid)')
+sleep 30 >/dev/null 2>&1 &
+cd_pid1=$!
+sleep 30 >/dev/null 2>&1 &
+cd_pid2=$!
 trap 'kill -9 "$real_kill_pid" "$real_kill_pid2" "$cd_pid1" "$cd_pid2" 2>/dev/null || true; rm -rf "$TMP"' EXIT
 cat > "$TMP/bin/ss" <<EOF
 #!/bin/bash
@@ -234,8 +281,8 @@ if [[ "\$*" == *"-tlnp"* ]]; then
     exit 0
 fi
 cat <<EEOF
-ESTAB 0 0 127.0.0.1:22 127.0.0.1:52001 users:(("sshd",pid=$cd_pid1,fd=4))
-ESTAB 0 0 127.0.0.1:22 127.0.0.1:52002 users:(("sshd",pid=$cd_pid2,fd=4))
+ESTAB 0 0 103.150.61.67:22 36.71.10.20:52001 users:(("sshd",pid=$cd_pid1,fd=4))
+ESTAB 0 0 103.150.61.67:22 182.1.2.3:52002 users:(("sshd",pid=$cd_pid2,fd=4))
 EEOF
 EOF
 cat > "$TMP/bin/ps" <<EOF
@@ -247,14 +294,25 @@ PEOF
 EOF
 chmod +x "$TMP/bin/ss" "$TMP/bin/ps"
 
-run_tendang
+# Next 5m scan after T_UNLOCK is T_UNLOCK + 300: Strike 1 WARN (NOT immediate lock)
+run_tendang "$((T_UNLOCK + 300))"
 if grep -q '^usermod -L abuser$' "$TMP/actions.log"; then
-    echo "FAIL: abuser was re-locked during 5m post-unlock cooldown" >&2
+    echo "FAIL: abuser was immediately re-locked instead of warned on Strike 1" >&2
     exit 1
 fi
+grep -q ' - abuser - 2 IPs (Limit: 1) - WARN (36\.71\.10\.20, 182\.1\.2\.3)$' "$TMP/log-limit.txt" || {
+    echo "FAIL: post-unlock WARN with real IPs not logged" >&2
+    cat "$TMP/log-limit.txt" >&2
+    exit 1
+}
 
-echo $(( $(date +%s) - 305 )) > "$TMP/run/abuser.lastunlock"
-run_tendang
-grep -q '^usermod -L abuser$' "$TMP/actions.log" || { echo "FAIL: abuser should be re-locked after 5m cooldown expires"; exit 1; }
+# Following 5m scan (T_UNLOCK + 600): Strike 2 LOCK with real IPs logged
+run_tendang "$((T_UNLOCK + 600))"
+grep -q '^usermod -L abuser$' "$TMP/actions.log" || { echo "FAIL: abuser should be locked on second consecutive 5m check"; exit 1; }
+grep -q ' - abuser - 2 IPs (Limit: 1) - LOCKED (36\.71\.10\.20, 182\.1\.2\.3)$' "$TMP/log-limit.txt" || {
+    echo "FAIL: post-unlock LOCKED with real IPs not logged" >&2
+    cat "$TMP/log-limit.txt" >&2
+    exit 1
+}
 
-echo "PASS: tendang accurate multi-login detection, grace period, lock, kill, auto-unlock, and 5m cooldown"
+echo "PASS: tendang 5m 2-strike (warn -> lock), IP logging, grace period, kill, and minute auto-unlock"

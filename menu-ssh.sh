@@ -130,6 +130,7 @@ elif getent passwd "$Pengguna" > /dev/null 2>&1; then
                 if ! getent passwd "$Pengguna" > /dev/null 2>&1; then
                         sed -i "/^$Pengguna ssh /d" /etc/expired-users.db 2>/dev/null || true
                         sed -i "/^$Pengguna /d" /etc/ssh/limit-user.conf 2>/dev/null || true
+                        rm -f "/tmp/lock-$Pengguna" "/run/ssh-autokill/$Pengguna.unlock" "/run/ssh-autokill/$Pengguna.warn" 2>/dev/null || true
                         echo -e "User $Pengguna was removed."
                 else
                         echo -e "${EROR} Gagal menghapus user $Pengguna (masih ada di /etc/passwd)."
@@ -204,11 +205,11 @@ echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━�
 ssh_log="/root/log-limit.txt"
 if [ -s "$ssh_log" ]; then
 echo "User Who Violate The Maximum Limit";
-echo "Time - Username - Number of Multilogin"
+echo "Time - Username - Violation / Status (IPs)"
 echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
 # Legacy versions mixed Xray bandwidth events into this file. Display only
 # the SSH multi-login format so old records cannot pollute this SSH submenu.
-ssh_records=$(awk '/^[0-9]{4}-[0-9]{2}-[0-9]{2} .* - .* - [0-9]+ IPs \(Limit: [0-9]+\) - LOCKED$/' "$ssh_log")
+ssh_records=$(awk '/^[0-9]{4}-[0-9]{2}-[0-9]{2} .* - .* - ([0-9]+ IPs \(Limit: [0-9]+\) - (LOCKED|WARN)( \(.*\))?|UNLOCKED( \(.*\))?)$/' "$ssh_log")
 if [ -n "$ssh_records" ]; then
     printf '%s\n' "$ssh_records"
 else
@@ -548,14 +549,15 @@ case $AutoKill in
                 sleep 1
                 clear && printf '\033[3J'
                 echo "# Autokill" > /etc/cron.d/tendang
-                mkdir -p /etc/ssh
+                mkdir -p /etc/ssh /run/ssh-autokill
+                rm -f /run/ssh-autokill/lastscan /run/ssh-autokill/*.warn
                 echo "5" > /etc/ssh/autokill-duration.conf
                 echo "* * * * *  root /usr/bin/tendang" >>/etc/cron.d/tendang && chmod 644 /etc/cron.d/tendang
                 echo "" > /root/log-limit.txt
                 echo -e ""
                 echo -e "======================================"
                 echo -e ""
-                echo -e "      AutoKill Lock      : 5 Minutes (Check: 1m)"      
+                echo -e "      AutoKill Lock      : 5 Minutes (Check: 5m)"      
                 echo -e ""
                 echo -e "======================================"
                 service cron reload >/dev/null 2>&1
@@ -566,14 +568,15 @@ case $AutoKill in
                 sleep 1
                 clear && printf '\033[3J'
                 echo "# Autokill" > /etc/cron.d/tendang
-                mkdir -p /etc/ssh
+                mkdir -p /etc/ssh /run/ssh-autokill
+                rm -f /run/ssh-autokill/lastscan /run/ssh-autokill/*.warn
                 echo "10" > /etc/ssh/autokill-duration.conf
                 echo "* * * * *  root /usr/bin/tendang" >>/etc/cron.d/tendang && chmod 644 /etc/cron.d/tendang
                 echo "" > /root/log-limit.txt
                 echo -e ""
                 echo -e "======================================"
                 echo -e ""
-                echo -e "      AutoKill Lock      : 10 Minutes (Check: 1m)"
+                echo -e "      AutoKill Lock      : 10 Minutes (Check: 5m)"
                 echo -e ""
                 echo -e "======================================"
                 service cron reload >/dev/null 2>&1
@@ -584,14 +587,15 @@ case $AutoKill in
                 sleep 1
                 clear && printf '\033[3J'
                 echo "# Autokill" > /etc/cron.d/tendang
-                mkdir -p /etc/ssh
+                mkdir -p /etc/ssh /run/ssh-autokill
+                rm -f /run/ssh-autokill/lastscan /run/ssh-autokill/*.warn
                 echo "15" > /etc/ssh/autokill-duration.conf
                 echo "* * * * *  root /usr/bin/tendang" >>/etc/cron.d/tendang && chmod 644 /etc/cron.d/tendang
                 echo "" > /root/log-limit.txt
                 echo -e ""
                 echo -e "======================================"
                 echo -e ""
-                echo -e "      AutoKill Lock      : 15 Minutes (Check: 1m)"
+                echo -e "      AutoKill Lock      : 15 Minutes (Check: 5m)"
                 echo -e ""
                 echo -e "======================================"
                 service cron reload >/dev/null 2>&1
@@ -661,9 +665,8 @@ if id -u "$Login" >/dev/null 2>&1; then
         if [[ "$confirm" == "y" || "$confirm" == "Y" ]]; then
             usermod -U "$Login"
             mkdir -p /run/ssh-autokill
-            date +%s > "/run/ssh-autokill/$Login.lastunlock"
-            rm -f "/tmp/lock-$Login" "/run/ssh-autokill/$Login.unlock"
-            sed -i "/ - $Login - /d" /root/log-limit.txt
+            rm -f "/tmp/lock-$Login" "/run/ssh-autokill/$Login.unlock" "/run/ssh-autokill/$Login.warn"
+            echo "$(date '+%Y-%m-%d %H:%M:%S') - $Login - UNLOCKED (manual)" >> /root/log-limit.txt
             echo -e "${GREEN}User $Login telah di-UNLOCK.${NC}"
         else
             echo -e "${YELLOW}Dibatalkan.${NC}"

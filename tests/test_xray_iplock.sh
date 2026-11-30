@@ -16,6 +16,7 @@ DUR_FILE="$TMP/autolock-duration.conf"
 DIS_FILE="$TMP/autolock-disabled"
 IPLOCK_LOG="$TMP/log-xray-iplock.txt"
 RUN_LOCK="$TMP/xray-iplock.lock"
+LASTSCAN="$TMP/xray-iplock.lastscan"
 
 printf '5\n' > "$DUR_FILE"
 
@@ -136,19 +137,61 @@ run_iplock() {
     XRAY_AUTOLOCK_DISABLED_FILE="$DIS_FILE" \
     XRAY_IPLOCK_LOG="$IPLOCK_LOG" \
     XRAY_IPLOCK_RUN_LOCK="$RUN_LOCK" \
+    XRAY_IPLOCK_LASTSCAN_FILE="$LASTSCAN" \
     XRAY_SKIP_RESTART="1" \
     XRAY_NOW_EPOCH="$1" \
     bash "$SCRIPT"
 }
 
+# Check 1 at T0: u_one violates (2 IPs > 1) -> Strike 1 WARN (NOT locked yet), IPs logged!
 run_iplock "$T0"
 
-# u_one violated (2 IPs > 1) => removed from config & placed in iplock-vless with unlock = T0 + 300
-if grep -q '"email": "u_one"' "$CFG"; then
-    echo "FAIL: u_one should have been removed from config.json" >&2
+if ! grep -q '"email": "u_one"' "$CFG"; then
+    echo "FAIL: u_one should NOT be locked on Strike 1 (warn)" >&2
     exit 1
 fi
-grep -q "^u_one 11111111-1111-1111-1111-111111111111 2030-01-01 $((T0 + 300))$" "$TMP/limit/iplock-vless"
+grep -q "^u_one ${T0} 2 10\.10\.1\.1,10\.10\.1\.2$" "$TMP/limit/warn-vless" || { echo "FAIL: u_one warn state not recorded"; cat "$TMP/limit/warn-vless"; exit 1; }
+grep -q ' vless u_one warning 1/2 (ip 2/1: 10\.10\.1\.1,10\.10\.1\.2)$' "$IPLOCK_LOG" || {
+    echo "FAIL: WARN with IPs not logged to $IPLOCK_LOG" >&2
+    cat "$IPLOCK_LOG" >&2
+    exit 1
+}
+
+# At T0 + 60s and T0 + 240s: multi-login scan is throttled to 5-minute intervals -> still WARN, NOT locked
+run_iplock "$((T0 + 60))"
+run_iplock "$((T0 + 240))"
+if ! grep -q '"email": "u_one"' "$CFG"; then
+    echo "FAIL: u_one should not be scanned/locked before 5m interval" >&2
+    exit 1
+fi
+
+# Test transient drop: u_two gets warned at T0+300 with 3 IPs, then drops to 1 IP by T0+600 -> warn cleared, never locked.
+# For u_one, append active multi-login within 120s window before T0+300 (e.g. T0+250..260) -> Strike 2 LOCK!
+T_S2_A=$(date -d "@$((T0 + 250))" '+%Y/%m/%d %H:%M:%S')
+T_S2_B=$(date -d "@$((T0 + 260))" '+%Y/%m/%d %H:%M:%S')
+cat >> "$LOG" <<EOF
+${T_S2_A} from 10.10.1.3:0 accepted tcp:1.1.1.1:443 email: u_one
+${T_S2_B} from 10.10.1.4:0 accepted tcp:8.8.8.8:443 email: u_one
+EOF
+
+T_LOCK=$((T0 + 300))
+run_iplock "$T_LOCK"
+
+# u_one violated again on Check 2 (T0+300) => removed from config & placed in iplock-vless with unlock = T_LOCK + 300
+if grep -q '"email": "u_one"' "$CFG"; then
+    echo "FAIL: u_one should have been locked on Strike 2" >&2
+    exit 1
+fi
+grep -q "^u_one 11111111-1111-1111-1111-111111111111 2030-01-01 $((T_LOCK + 300))$" "$TMP/limit/iplock-vless"
+if grep -q '^u_one ' "$TMP/limit/warn-vless"; then
+    echo "FAIL: warn-vless for u_one should be cleared once locked" >&2
+    exit 1
+fi
+grep -q ' vless u_one locked 5m (ip 2/1: 10\.10\.1\.3,10\.10\.1\.4)$' "$IPLOCK_LOG" || {
+    echo "FAIL: LOCKED with IPs not logged to $IPLOCK_LOG" >&2
+    cat "$IPLOCK_LOG" >&2
+    exit 1
+}
 
 # u_two (2 <= 2), u_q600 (4 <= 4), u_sdns (0 unlimited), u_unlim (0 unlimited) => stay active!
 for active_u in u_two u_q600 u_sdns u_unlim; do
@@ -168,84 +211,91 @@ fi
 detail_locked=$(bash -c '. "$1"; xray_account_detail_lookup vless u_one "$2" "$3" "$4"; printf "%s|%s|%s\n" "$DETAIL_STATE" "$DETAIL_QUOTA" "$DETAIL_IP_LIMIT"' _ "$HELPER" "$CFG" "$TMP/limit" "$EXP_DB")
 [[ "$detail_locked" == "locked|200|1" ]]
 
-# Run at T0 + 299s: u_one must still be locked
-run_iplock "$((T0 + 299))"
+# Run at T_LOCK + 299s: u_one must still be locked
+run_iplock "$((T_LOCK + 299))"
 if grep -q '"email": "u_one"' "$CFG"; then
     echo "FAIL: u_one unlocked too early at +299s" >&2
     exit 1
 fi
 
-# Run at T0 + 300s: u_one auto-unlocks, restores to config.json, and is NOT re-locked by stale log entries!
-T_UNLOCK=$((T0 + 300))
+# Test minute-precision auto-unlock even when lock duration is NOT a multiple of 5m:
+# Force unlock_at = T_LOCK + 360 and verify Phase 0 unlocks at +360 even though scan interval is 5m (lastscan=T_LOCK)!
+printf 'u_one 11111111-1111-1111-1111-111111111111 2030-01-01 %s\n' "$((T_LOCK + 360))" > "$TMP/limit/iplock-vless"
+T_UNLOCK=$((T_LOCK + 360))
 run_iplock "$T_UNLOCK"
 if ! grep -q '#vls u_one 2030-01-01' "$CFG" || ! grep -q '#vlsg u_one 2030-01-01' "$CFG"; then
-    echo "FAIL: u_one was not restored to config.json on auto-unlock" >&2
+    echo "FAIL: u_one was not restored to config.json on auto-unlock between 5m scan ticks" >&2
     exit 1
 fi
 if grep -q '^u_one ' "$TMP/limit/iplock-vless"; then
     echo "FAIL: u_one should be removed from iplock-vless after unlock" >&2
     exit 1
 fi
-grep -q "^u_one ${T_UNLOCK}$" "$TMP/limit/lastunlock-vless"
-
-# Run at T_UNLOCK + 30s with NO new logs => stays unlocked
-run_iplock "$((T_UNLOCK + 30))"
-if ! grep -q '"email": "u_one"' "$CFG"; then
-    echo "FAIL: u_one re-locked without new multi-login activity" >&2
+grep -q ' vless u_one unlocked (ip-autolock expired)$' "$IPLOCK_LOG" || {
+    echo "FAIL: UNLOCKED not logged to $IPLOCK_LOG" >&2
+    cat "$IPLOCK_LOG" >&2
     exit 1
-fi
+}
 
-# Append NEW multi-login connections DURING 5-minute cooldown (T_UNLOCK + 40..45s)
-T_NEW1=$(date -d "@$((T_UNLOCK + 40))" '+%Y/%m/%d %H:%M:%S')
-T_NEW2=$(date -d "@$((T_UNLOCK + 45))" '+%Y/%m/%d %H:%M:%S')
-cat >> "$LOG" <<EOF
-${T_NEW1} from 10.20.1.1:0 accepted tcp:1.1.1.1:443 email: u_one
-${T_NEW2} from 10.20.1.2:0 accepted tcp:8.8.8.8:443 email: u_one
-EOF
-
-# At T_UNLOCK + 60s and T_UNLOCK + 299s: still inside 5m cooldown => MUST NOT re-lock
-run_iplock "$((T_UNLOCK + 60))"
-if ! grep -q '"email": "u_one"' "$CFG"; then
-    echo "FAIL: u_one was re-locked during 5m cooldown (+60s)" >&2
-    exit 1
-fi
-run_iplock "$((T_UNLOCK + 299))"
-if ! grep -q '"email": "u_one"' "$CFG"; then
-    echo "FAIL: u_one was re-locked during 5m cooldown (+299s)" >&2
-    exit 1
-fi
-
-# At T_UNLOCK + 300s with only cooldown-period connections (+40..45s) => still stays unlocked!
-# Wait: global_cutoff is +180s, and even if connections were at +250s, min_ts = lu + 300 ignores them.
-T_COOLDOWN_LATE1=$(date -d "@$((T_UNLOCK + 240))" '+%Y/%m/%d %H:%M:%S')
-T_COOLDOWN_LATE2=$(date -d "@$((T_UNLOCK + 250))" '+%Y/%m/%d %H:%M:%S')
-cat >> "$LOG" <<EOF
-${T_COOLDOWN_LATE1} from 10.20.2.1:0 accepted tcp:1.1.1.1:443 email: u_one
-${T_COOLDOWN_LATE2} from 10.20.2.2:0 accepted tcp:8.8.8.8:443 email: u_one
-EOF
-run_iplock "$((T_UNLOCK + 300))"
-if ! grep -q '"email": "u_one"' "$CFG"; then
-    echo "FAIL: connections made during cooldown should not trigger immediate re-lock at +300s" >&2
-    exit 1
-fi
-
-# After 5m cooldown ends, NEW multi-login connections at T_UNLOCK + 310..320s MUST re-lock u_one!
-T_POST1=$(date -d "@$((T_UNLOCK + 310))" '+%Y/%m/%d %H:%M:%S')
-T_POST2=$(date -d "@$((T_UNLOCK + 320))" '+%Y/%m/%d %H:%M:%S')
+# Post-unlock natural 2-strike check:
+# Append new multi-login at T_UNLOCK + 250..260, scan at T_UNLOCK + 300 -> Strike 1 WARN (NOT immediately locked!)
+T_POST1=$(date -d "@$((T_UNLOCK + 250))" '+%Y/%m/%d %H:%M:%S')
+T_POST2=$(date -d "@$((T_UNLOCK + 260))" '+%Y/%m/%d %H:%M:%S')
 cat >> "$LOG" <<EOF
 ${T_POST1} from 10.20.3.1:0 accepted tcp:1.1.1.1:443 email: u_one
 ${T_POST2} from 10.20.3.2:0 accepted tcp:8.8.8.8:443 email: u_one
 EOF
-run_iplock "$((T_UNLOCK + 360))"
-if grep -q '"email": "u_one"' "$CFG"; then
-    echo "FAIL: u_one should have been re-locked after cooldown ended" >&2
+run_iplock "$((T_UNLOCK + 300))"
+if ! grep -q '"email": "u_one"' "$CFG"; then
+    echo "FAIL: post-unlock multi-login should WARN first at T_UNLOCK+300s, not lock immediately" >&2
     exit 1
 fi
-grep -q "^u_one 11111111-1111-1111-1111-111111111111 2030-01-01 $((T_UNLOCK + 360 + 300))$" "$TMP/limit/iplock-vless"
+grep -q "^u_one $((T_UNLOCK + 300)) 2 10\.20\.3\.1,10\.20\.3\.2$" "$TMP/limit/warn-vless" || { echo "FAIL: post-unlock warn missing"; cat "$TMP/limit/warn-vless"; exit 1; }
+
+# Transient drop check: if u_one drops back to 1 IP by next 5m check (T_UNLOCK+600s), warn is cleared and u_one stays active
+T_SINGLE=$(date -d "@$((T_UNLOCK + 550))" '+%Y/%m/%d %H:%M:%S')
+cat >> "$LOG" <<EOF
+${T_SINGLE} from 10.20.3.1:0 accepted tcp:1.1.1.1:443 email: u_one
+EOF
+run_iplock "$((T_UNLOCK + 600))"
+if ! grep -q '"email": "u_one"' "$CFG"; then
+    echo "FAIL: u_one dropped back to 1 IP and should stay active" >&2
+    exit 1
+fi
+if grep -q '^u_one ' "$TMP/limit/warn-vless"; then
+    echo "FAIL: warn-vless should be cleared after user returns within limit" >&2
+    exit 1
+fi
+
+# Persistent multi-login across two consecutive 5m checks (T_UNLOCK+900s WARN, T_UNLOCK+1200s LOCK)
+T_P1=$(date -d "@$((T_UNLOCK + 850))" '+%Y/%m/%d %H:%M:%S')
+T_P2=$(date -d "@$((T_UNLOCK + 860))" '+%Y/%m/%d %H:%M:%S')
+cat >> "$LOG" <<EOF
+${T_P1} from 10.30.1.1:0 accepted tcp:1.1.1.1:443 email: u_one
+${T_P2} from 10.30.1.2:0 accepted tcp:8.8.8.8:443 email: u_one
+EOF
+run_iplock "$((T_UNLOCK + 900))"
+if ! grep -q '"email": "u_one"' "$CFG"; then
+    echo "FAIL: u_one should WARN at T_UNLOCK+900s" >&2
+    exit 1
+fi
+
+T_P3=$(date -d "@$((T_UNLOCK + 1150))" '+%Y/%m/%d %H:%M:%S')
+T_P4=$(date -d "@$((T_UNLOCK + 1160))" '+%Y/%m/%d %H:%M:%S')
+cat >> "$LOG" <<EOF
+${T_P3} from 10.30.1.3:0 accepted tcp:1.1.1.1:443 email: u_one
+${T_P4} from 10.30.1.4:0 accepted tcp:8.8.8.8:443 email: u_one
+EOF
+run_iplock "$((T_UNLOCK + 1200))"
+if grep -q '"email": "u_one"' "$CFG"; then
+    echo "FAIL: u_one should LOCK on second consecutive 5m check at T_UNLOCK+1200s" >&2
+    exit 1
+fi
+grep -q "^u_one 11111111-1111-1111-1111-111111111111 2030-01-01 $((T_UNLOCK + 1200 + 300))$" "$TMP/limit/iplock-vless"
 
 # Disabled flag disables enforcement
 touch "$DIS_FILE"
-run_iplock "$((T_UNLOCK + 900))"
+run_iplock "$((T_UNLOCK + 1800))"
 if grep -q '"email": "u_one"' "$CFG"; then
     echo "FAIL: disabled autolock should exit early" >&2
     exit 1
@@ -261,4 +311,4 @@ for m in menu-vmess.sh menu-vless.sh menu-trojan.sh; do
     grep -Fq 'xray_autolock_menu' "$ROOT/$m"
 done
 
-echo 'PASS: xray-iplock multi-login lock, 3-layer IP limit resolution, auto-unlock, and re-lock'
+echo 'PASS: xray-iplock 5m 2-strike (warn -> lock), IP logging, 3-layer IP limit, minute auto-unlock, and re-lock'

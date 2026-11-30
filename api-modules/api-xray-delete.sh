@@ -29,7 +29,7 @@ esac
 
 # Remove from DB and Limit
 sed -i "/^$user $protocol /d" /etc/expired-users.db
-sed -i "/^$user /d" "/etc/xray/limit/$protocol" "/etc/xray/limit/lock-$protocol" "/etc/xray/limit/ip-$protocol" "/etc/xray/limit/iplock-$protocol" "/etc/xray/limit/lastunlock-$protocol" "/etc/xray/limit/usage-$protocol" 2>/dev/null || true
+sed -i "/^$user /d" "/etc/xray/limit/$protocol" "/etc/xray/limit/lock-$protocol" "/etc/xray/limit/ip-$protocol" "/etc/xray/limit/iplock-$protocol" "/etc/xray/limit/warn-$protocol" "/etc/xray/limit/lastunlock-$protocol" "/etc/xray/limit/usage-$protocol" 2>/dev/null || true
 
 systemctl restart xray >/dev/null 2>&1
 

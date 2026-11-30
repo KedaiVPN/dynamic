@@ -123,7 +123,7 @@ elif [[ "$type" == "vmess" || "$type" == "vless" || "$type" == "trojan" || "$typ
         sed -i '/#vmessgrpc$/a\#vmsg '"$user $exp"'\
 },{"id": "'""$uuid""'","alterId": '"0"',"email": "'""$user""'"' /etc/xray/config.json
         # Tambahan logic limit file
-        sed -i "/^$user /d" /etc/xray/limit/vmess /etc/xray/limit/ip-vmess /etc/xray/limit/lock-vmess /etc/xray/limit/iplock-vmess /etc/xray/limit/lastunlock-vmess 2>/dev/null || true
+        sed -i "/^$user /d" /etc/xray/limit/vmess /etc/xray/limit/ip-vmess /etc/xray/limit/lock-vmess /etc/xray/limit/iplock-vmess /etc/xray/limit/warn-vmess /etc/xray/limit/lastunlock-vmess 2>/dev/null || true
         echo "$user $uuid $exp $quota 0" >> "/etc/xray/limit/vmess"
         echo "$user $iplimit" >> "/etc/xray/limit/ip-vmess"
 
@@ -132,7 +132,7 @@ elif [[ "$type" == "vmess" || "$type" == "vless" || "$type" == "trojan" || "$typ
 },{"id": "'""$uuid""'","email": "'""$user""'"' /etc/xray/config.json
         sed -i '/#vlessgrpc$/a\#vlsg '"$user $exp"'\
 },{"id": "'""$uuid""'","email": "'""$user""'"' /etc/xray/config.json
-        sed -i "/^$user /d" /etc/xray/limit/vless /etc/xray/limit/ip-vless /etc/xray/limit/lock-vless /etc/xray/limit/iplock-vless /etc/xray/limit/lastunlock-vless 2>/dev/null || true
+        sed -i "/^$user /d" /etc/xray/limit/vless /etc/xray/limit/ip-vless /etc/xray/limit/lock-vless /etc/xray/limit/iplock-vless /etc/xray/limit/warn-vless /etc/xray/limit/lastunlock-vless 2>/dev/null || true
         echo "$user $uuid $exp $quota 0" >> "/etc/xray/limit/vless"
         echo "$user $iplimit" >> "/etc/xray/limit/ip-vless"
 
@@ -141,7 +141,7 @@ elif [[ "$type" == "vmess" || "$type" == "vless" || "$type" == "trojan" || "$typ
 },{"password": "'""$uuid""'","email": "'""$user""'"' /etc/xray/config.json
         sed -i '/#trojangrpc$/a\#trg '"$user $exp"'\
 },{"password": "'""$uuid""'","email": "'""$user""'"' /etc/xray/config.json
-        sed -i "/^$user /d" /etc/xray/limit/trojan /etc/xray/limit/ip-trojan /etc/xray/limit/lock-trojan /etc/xray/limit/iplock-trojan /etc/xray/limit/lastunlock-trojan 2>/dev/null || true
+        sed -i "/^$user /d" /etc/xray/limit/trojan /etc/xray/limit/ip-trojan /etc/xray/limit/lock-trojan /etc/xray/limit/iplock-trojan /etc/xray/limit/warn-trojan /etc/xray/limit/lastunlock-trojan 2>/dev/null || true
         echo "$user $uuid $exp $quota 0" >> "/etc/xray/limit/trojan"
         echo "$user $iplimit" >> "/etc/xray/limit/ip-trojan"
 

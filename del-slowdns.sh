@@ -45,6 +45,7 @@ if getent passwd "$Pengguna" > /dev/null 2>&1; then
     if ! getent passwd "$Pengguna" > /dev/null 2>&1; then
         sed -i "/^$Pengguna ssh /d" /etc/expired-users.db 2>/dev/null
         sed -i "/^$Pengguna /d" /etc/ssh/limit-user.conf 2>/dev/null
+        rm -f "/tmp/lock-$Pengguna" "/run/ssh-autokill/$Pengguna.unlock" "/run/ssh-autokill/$Pengguna.warn" 2>/dev/null || true
         found=1
     else
         echo -e "${EROR} Gagal menghapus SSH user '$Pengguna' (masih ada di /etc/passwd)."
@@ -60,8 +61,8 @@ if [ -f /etc/xray/config.json ]; then
         sed -i "/^ *#vlsg $Pengguna /,/^ *},{/d" /etc/xray/config.json
         sed -i "/^$Pengguna vmess /d" /etc/expired-users.db 2>/dev/null
         sed -i "/^$Pengguna vless /d" /etc/expired-users.db 2>/dev/null
-        sed -i "/^$Pengguna /d" /etc/xray/limit/vmess /etc/xray/limit/lock-vmess /etc/xray/limit/ip-vmess /etc/xray/limit/iplock-vmess /etc/xray/limit/lastunlock-vmess /etc/xray/limit/usage-vmess 2>/dev/null
-        sed -i "/^$Pengguna /d" /etc/xray/limit/vless /etc/xray/limit/lock-vless /etc/xray/limit/ip-vless /etc/xray/limit/iplock-vless /etc/xray/limit/lastunlock-vless /etc/xray/limit/usage-vless 2>/dev/null
+        sed -i "/^$Pengguna /d" /etc/xray/limit/vmess /etc/xray/limit/lock-vmess /etc/xray/limit/ip-vmess /etc/xray/limit/iplock-vmess /etc/xray/limit/warn-vmess /etc/xray/limit/lastunlock-vmess /etc/xray/limit/usage-vmess 2>/dev/null
+        sed -i "/^$Pengguna /d" /etc/xray/limit/vless /etc/xray/limit/lock-vless /etc/xray/limit/ip-vless /etc/xray/limit/iplock-vless /etc/xray/limit/warn-vless /etc/xray/limit/lastunlock-vless /etc/xray/limit/usage-vless 2>/dev/null
         systemctl restart xray >/dev/null 2>&1 || true
         found=1
     fi

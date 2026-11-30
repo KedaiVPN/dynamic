@@ -14,7 +14,10 @@ XRAY_AUTOLOCK_DURATION_FILE="${XRAY_AUTOLOCK_DURATION_FILE:-/etc/xray/autolock-d
 XRAY_AUTOLOCK_DISABLED_FILE="${XRAY_AUTOLOCK_DISABLED_FILE:-/etc/xray/autolock-disabled}"
 XRAY_IPLOCK_LOG="${XRAY_IPLOCK_LOG:-/root/log-xray-iplock.txt}"
 XRAY_IPLOCK_WINDOW_SEC="${XRAY_IPLOCK_WINDOW_SEC:-120}"
-XRAY_IPLOCK_COOLDOWN_SEC="${XRAY_IPLOCK_COOLDOWN_SEC:-300}"
+XRAY_IPLOCK_CHECK_INTERVAL_SEC="${XRAY_IPLOCK_CHECK_INTERVAL_SEC:-300}"
+XRAY_IPLOCK_SCAN_GRACE_SEC="${XRAY_IPLOCK_SCAN_GRACE_SEC:-5}"
+XRAY_IPLOCK_WARN_TTL_SEC="${XRAY_IPLOCK_WARN_TTL_SEC:-900}"
+XRAY_IPLOCK_LASTSCAN_FILE="${XRAY_IPLOCK_LASTSCAN_FILE:-/run/xray-iplock.lastscan}"
 XRAY_IPLOCK_RUN_LOCK="${XRAY_IPLOCK_RUN_LOCK:-/run/xray-iplock.lock}"
 XRAY_SKIP_RESTART="${XRAY_SKIP_RESTART:-0}"
 XRAY_NOW_EPOCH="${XRAY_NOW_EPOCH:-}"
@@ -26,7 +29,7 @@ fi
 [[ -f "$XRAY_CONFIG" ]] || exit 0
 
 mkdir -p "$XRAY_LIMIT_DIR"
-mkdir -p "$(dirname "$XRAY_IPLOCK_RUN_LOCK")" "$(dirname "$XRAY_IPLOCK_LOG")"
+mkdir -p "$(dirname "$XRAY_IPLOCK_RUN_LOCK")" "$(dirname "$XRAY_IPLOCK_LASTSCAN_FILE")" "$(dirname "$XRAY_IPLOCK_LOG")"
 touch "$XRAY_IPLOCK_LOG"
 
 for proto in vmess vless trojan; do
@@ -35,6 +38,7 @@ for proto in vmess vless trojan; do
         "${XRAY_LIMIT_DIR}/lock-${proto}" \
         "${XRAY_LIMIT_DIR}/iplock-${proto}" \
         "${XRAY_LIMIT_DIR}/ip-${proto}" \
+        "${XRAY_LIMIT_DIR}/warn-${proto}" \
         "${XRAY_LIMIT_DIR}/lastunlock-${proto}"
 done
 
@@ -119,13 +123,14 @@ inject_user_config() {
 
 NEED_RESTART=0
 NOW_FMT=$(format_ts "$NOW_EPOCH")
+JUST_UNLOCKED_CSV=""
 
-# Phase 1: Auto-unlock expired temporary IP locks
+# Phase 1: Auto-unlock expired temporary IP locks (runs every minute via cron)
 for proto in vmess vless trojan; do
     iplock_file="${XRAY_LIMIT_DIR}/iplock-${proto}"
     lock_file="${XRAY_LIMIT_DIR}/lock-${proto}"
     limit_file="${XRAY_LIMIT_DIR}/${proto}"
-    lastunlock_file="${XRAY_LIMIT_DIR}/lastunlock-${proto}"
+    warn_file="${XRAY_LIMIT_DIR}/warn-${proto}"
     tmp_iplock=$(mktemp "${iplock_file}.XXXXXX")
     : > "$tmp_iplock"
 
@@ -150,8 +155,8 @@ for proto in vmess vless trojan; do
             fi
 
             inject_user_config "$proto" "$user" "$uuid" "$exp"
-            sed -i "/^${user} /d" "$lastunlock_file"
-            echo "$user $NOW_EPOCH" >> "$lastunlock_file"
+            sed -i "/^${user} /d" "$warn_file"
+            JUST_UNLOCKED_CSV="${JUST_UNLOCKED_CSV:+${JUST_UNLOCKED_CSV},}${proto}:${user}"
             echo "${NOW_FMT} ${proto} ${user} unlocked (ip-autolock expired)" >> "$XRAY_IPLOCK_LOG"
             NEED_RESTART=1
         else
@@ -162,20 +167,42 @@ for proto in vmess vless trojan; do
     mv "$tmp_iplock" "$iplock_file"
 done
 
-# Phase 2: Detect active multi-login IP violations across all protocols
-VIOLATIONS=$(python3 - "$XRAY_CONFIG" "$XRAY_LIMIT_DIR" "$XRAY_ACCESS_LOG" "$XRAY_IPLOCK_WINDOW_SEC" "$NOW_EPOCH" "$XRAY_IPLOCK_COOLDOWN_SEC" <<'PY'
+# Gate Phase 2 multi-login detection to run every 5 minutes (default 300s)
+RUN_SCAN=1
+if [[ -r "$XRAY_IPLOCK_LASTSCAN_FILE" ]]; then
+    last_scan=$(tr -dc '0-9' < "$XRAY_IPLOCK_LASTSCAN_FILE" 2>/dev/null || true)
+    scan_threshold=$((XRAY_IPLOCK_CHECK_INTERVAL_SEC - XRAY_IPLOCK_SCAN_GRACE_SEC))
+    if (( scan_threshold < 0 )); then
+        scan_threshold=0
+    fi
+    if [[ "$last_scan" =~ ^[0-9]+$ ]] && (( NOW_EPOCH >= last_scan )) && (( NOW_EPOCH - last_scan < scan_threshold )); then
+        RUN_SCAN=0
+    fi
+fi
+
+if (( RUN_SCAN == 1 )); then
+    printf '%s\n' "$NOW_EPOCH" > "$XRAY_IPLOCK_LASTSCAN_FILE"
+
+    # Phase 2: 2-Strike multi-login IP detection across all protocols
+    ACTIONS=$(python3 - "$XRAY_CONFIG" "$XRAY_LIMIT_DIR" "$XRAY_ACCESS_LOG" "$XRAY_IPLOCK_WINDOW_SEC" "$NOW_EPOCH" "$XRAY_IPLOCK_WARN_TTL_SEC" "$JUST_UNLOCKED_CSV" <<'PY'
 import datetime
 import os
 import re
 import sys
 
-config_file, limit_dir, access_log, win_s, now_s, cd_s = sys.argv[1:7]
+config_file, limit_dir, access_log, win_s, now_s, ttl_s, unlocked_csv = sys.argv[1:8]
 window = int(win_s) if win_s.isdigit() and int(win_s) > 0 else 120
-cooldown = int(cd_s) if cd_s.isdigit() and int(cd_s) >= 0 else 300
+warn_ttl = int(ttl_s) if ttl_s.isdigit() and int(ttl_s) > 0 else 900
 now_ts = int(now_s) if now_s.isdigit() else int(datetime.datetime.now().timestamp())
 global_cutoff = now_ts - window
 
-if not os.path.isfile(access_log) or not os.path.isfile(config_file):
+just_unlocked = set()
+for item in unlocked_csv.split(","):
+    if ":" in item:
+        p, u = item.split(":", 1)
+        just_unlocked.add((p, u))
+
+if not os.path.isfile(config_file):
     sys.exit(0)
 
 PROTO_MARKERS = {
@@ -246,14 +273,16 @@ def resolve_ip_limit(proto, user, ip_map, limit_rows):
         return 2
     return 4
 
-candidates = {}  # (proto, user) -> (uuid, exp, ip_limit, min_ts)
+candidates = {}  # user -> [(proto, uuid, exp, ip_limit, min_ts, valid_warn)]
+warn_maps = {}   # proto -> {user: warn_ts}
+clear_ops = []
+
 for proto in ("vmess", "vless", "trojan"):
-    if not active_cfg[proto]:
-        continue
     ip_map = read_kv_int(os.path.join(limit_dir, f"ip-{proto}"))
     bw_locked = read_user_set(os.path.join(limit_dir, f"lock-{proto}"))
     ip_locked = read_user_set(os.path.join(limit_dir, f"iplock-{proto}"))
-    last_unlock = read_kv_int(os.path.join(limit_dir, f"lastunlock-{proto}"))
+    warn_map = read_kv_int(os.path.join(limit_dir, f"warn-{proto}"))
+    warn_maps[proto] = warn_map
 
     limit_rows = {}
     lim_path = os.path.join(limit_dir, proto)
@@ -266,23 +295,26 @@ for proto in ("vmess", "vless", "trojan"):
                     c5 = int(p[4]) if len(p) >= 5 and p[4].isdigit() else None
                     limit_rows[p[0]] = (q, c5)
 
+    for w_user in sorted(warn_map):
+        if (
+            w_user not in active_cfg[proto]
+            or w_user in bw_locked
+            or w_user in ip_locked
+            or (proto, w_user) in just_unlocked
+            or resolve_ip_limit(proto, w_user, ip_map, limit_rows) <= 0
+        ):
+            clear_ops.append((proto, w_user))
+
     for user, (uuid_val, exp) in active_cfg[proto].items():
-        if user in bw_locked or user in ip_locked:
+        if user in bw_locked or user in ip_locked or (proto, user) in just_unlocked:
             continue
         ip_limit = resolve_ip_limit(proto, user, ip_map, limit_rows)
         if ip_limit <= 0:
             continue
-        lu = last_unlock.get(user, 0)
-        if lu > 0:
-            if now_ts < lu + cooldown:
-                continue
-            min_ts = max(global_cutoff, lu + cooldown)
-        else:
-            min_ts = global_cutoff
-        candidates.setdefault(user, []).append((proto, uuid_val, exp, ip_limit, min_ts))
-
-if not candidates:
-    sys.exit(0)
+        warn_ts = warn_map.get(user, 0)
+        valid_warn = warn_ts > 0 and 0 < (now_ts - warn_ts) <= warn_ttl
+        min_ts = max(global_cutoff, warn_ts + 1) if valid_warn else global_cutoff
+        candidates.setdefault(user, []).append((proto, uuid_val, exp, ip_limit, min_ts, valid_warn))
 
 def norm_ip(addr):
     addr = addr.strip()
@@ -303,53 +335,73 @@ def norm_ip(addr):
         addr = addr[7:]
     return addr
 
-line_re = re.compile(
-    r"^(\d{4}/\d{2}/\d{2}\s+\d{2}:\d{2}:\d{2})\s+(?:from\s+)?(\S+)\s+accepted\s+.*\bemail:\s*(\S+)"
-)
 seen_ips = {}  # (proto, user) -> set(ip)
+if candidates and os.path.isfile(access_log):
+    line_re = re.compile(
+        r"^(\d{4}/\d{2}/\d{2}\s+\d{2}:\d{2}:\d{2})\s+(?:from\s+)?(\S+)\s+accepted\s+.*\bemail:\s*(\S+)"
+    )
+    with open(access_log, "r", errors="replace") as f:
+        for line in f:
+            if " accepted " not in line or " email: " not in line:
+                continue
+            m = line_re.match(line)
+            if not m:
+                continue
+            ts_str, src, email = m.groups()
+            if email not in candidates:
+                continue
+            ip = norm_ip(src)
+            if not ip or ip in ("127.0.0.1", "::1", "localhost"):
+                continue
+            try:
+                ts = int(datetime.datetime.strptime(ts_str, "%Y/%m/%d %H:%M:%S").timestamp())
+            except ValueError:
+                continue
+            if ts > now_ts + 60:
+                continue
+            for proto, uuid_val, exp, ip_limit, min_ts, _ in candidates[email]:
+                if ts >= min_ts:
+                    seen_ips.setdefault((proto, email), set()).add(ip)
 
-with open(access_log, "r", errors="replace") as f:
-    for line in f:
-        if " accepted " not in line or " email: " not in line:
-            continue
-        m = line_re.match(line)
-        if not m:
-            continue
-        ts_str, src, email = m.groups()
-        if email not in candidates:
-            continue
-        ip = norm_ip(src)
-        if not ip or ip in ("127.0.0.1", "::1", "localhost"):
-            continue
-        try:
-            ts = int(datetime.datetime.strptime(ts_str, "%Y/%m/%d %H:%M:%S").timestamp())
-        except ValueError:
-            continue
-        if ts > now_ts + 60:
-            continue
-        for proto, uuid_val, exp, ip_limit, min_ts in candidates[email]:
-            if ts >= min_ts:
-                seen_ips.setdefault((proto, email), set()).add(ip)
+for proto, w_user in clear_ops:
+    print(f"CLEAR|{proto}|{w_user}")
 
 for email, entries in sorted(candidates.items()):
-    for proto, uuid_val, exp, ip_limit, _ in entries:
+    for proto, uuid_val, exp, ip_limit, _, valid_warn in entries:
         ips = sorted(seen_ips.get((proto, email), set()))
         if len(ips) > ip_limit:
-            print(f"{proto}|{email}|{uuid_val}|{exp}|{len(ips)}|{ip_limit}|{','.join(ips)}")
+            kind = "LOCK" if valid_warn else "WARN"
+            print(f"{kind}|{proto}|{email}|{uuid_val}|{exp}|{len(ips)}|{ip_limit}|{','.join(ips)}")
+        elif email in warn_maps.get(proto, {}):
+            print(f"CLEAR|{proto}|{email}")
 PY
 )
 
-if [[ -n "$VIOLATIONS" ]]; then
-    while IFS='|' read -r proto user uuid exp ip_count ip_limit ips_csv; do
-        [[ -n "$proto" && -n "$user" ]] || continue
-        remove_user_config "$proto" "$user"
-        iplock_file="${XRAY_LIMIT_DIR}/iplock-${proto}"
-        sed -i "/^${user} /d" "$iplock_file"
-        unlock_epoch=$((NOW_EPOCH + LOCK_SEC))
-        echo "$user $uuid $exp $unlock_epoch" >> "$iplock_file"
-        echo "${NOW_FMT} ${proto} ${user} locked ${DURATION_MIN}m (ip ${ip_count}/${ip_limit}: ${ips_csv})" >> "$XRAY_IPLOCK_LOG"
-        NEED_RESTART=1
-    done <<< "$VIOLATIONS"
+    if [[ -n "$ACTIONS" ]]; then
+        while IFS='|' read -r action proto user uuid exp ip_count ip_limit ips_csv; do
+            [[ -n "$action" && -n "$proto" && -n "$user" ]] || continue
+            warn_file="${XRAY_LIMIT_DIR}/warn-${proto}"
+            iplock_file="${XRAY_LIMIT_DIR}/iplock-${proto}"
+            case "$action" in
+                CLEAR)
+                    sed -i "/^${user} /d" "$warn_file"
+                    ;;
+                WARN)
+                    sed -i "/^${user} /d" "$warn_file"
+                    echo "$user $NOW_EPOCH $ip_count $ips_csv" >> "$warn_file"
+                    echo "${NOW_FMT} ${proto} ${user} warning 1/2 (ip ${ip_count}/${ip_limit}: ${ips_csv})" >> "$XRAY_IPLOCK_LOG"
+                    ;;
+                LOCK)
+                    remove_user_config "$proto" "$user"
+                    sed -i "/^${user} /d" "$warn_file" "$iplock_file"
+                    unlock_epoch=$((NOW_EPOCH + LOCK_SEC))
+                    echo "$user $uuid $exp $unlock_epoch" >> "$iplock_file"
+                    echo "${NOW_FMT} ${proto} ${user} locked ${DURATION_MIN}m (ip ${ip_count}/${ip_limit}: ${ips_csv})" >> "$XRAY_IPLOCK_LOG"
+                    NEED_RESTART=1
+                    ;;
+            esac
+        done <<< "$ACTIONS"
+    fi
 fi
 
 if (( NEED_RESTART == 1 )) && [[ "$XRAY_SKIP_RESTART" != "1" ]]; then

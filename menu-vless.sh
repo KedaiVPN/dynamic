@@ -223,9 +223,8 @@ NUMBER_OF_CLIENTS=$(grep -c -E "^#vlsg " "/etc/xray/config.json")
         sed -i "/^$user /d" "$lock_file"
     elif grep -q "^$user " "$iplock_file"; then
         uuid=$(grep "^$user " "$iplock_file" | awk '{print $2}')
-        sed -i "/^$user /d" "$iplock_file"
-        sed -i "/^$user /d" "$lastunlock_file"
-        echo "$user $(date +%s)" >> "$lastunlock_file"
+        sed -i "/^$user /d" "$iplock_file" "$lastunlock_file" "${limit_dir}/warn-vless" 2>/dev/null || true
+        echo "$(date '+%Y-%m-%d %H:%M:%S') vless $user unlocked (renewed)" >> /root/log-xray-iplock.txt
         sed -i '/#vless$/a\#vls '"$user $exp4"'\
 },{"id": "'""$uuid""'","email": "'""$user""'"' /etc/xray/config.json
         sed -i '/#vlessgrpc$/a\#vlsg '"$user $exp4"'\
@@ -306,6 +305,7 @@ lastunlock_file="${limit_dir}/lastunlock-vless"
 usage_file="${limit_dir}/usage-vless"
 mkdir -p "$limit_dir"
 touch "$limit_file" "$lock_file" "$iplock_file" "$ip_limit_file" "$lastunlock_file" "$usage_file"
+sed -i "/^$user /d" "/etc/xray/limit/warn-vless" 2>/dev/null || true
 sed -i "/^$user /d" "$limit_file" "$lock_file" "$iplock_file" "$ip_limit_file" "$lastunlock_file" "$usage_file"
 sed -i "/^$user vless /d" /etc/expired-users.db 2>/dev/null
 systemctl restart xray.service >/dev/null 2>&1 || true
@@ -382,8 +382,8 @@ done
 IFS='|' read -r kind user uuid exp <<< "${locked_rows[$((CLIENT_NUMBER - 1))]}"
 
 if [[ "$kind" == "ip" ]]; then
-  sed -i "/^$user /d" "$iplock_file" "$lastunlock_file"
-  echo "$user $(date +%s)" >> "$lastunlock_file"
+  sed -i "/^$user /d" "$iplock_file" "$lastunlock_file" "${limit_dir}/warn-vless" 2>/dev/null || true
+  echo "$(date '+%Y-%m-%d %H:%M:%S') vless $user unlocked (manual)" >> /root/log-xray-iplock.txt
   sed -i '/#vless$/a\#vls '"$user $exp"'\
 },{"id": "'""$uuid""'","email": "'""$user""'"' /etc/xray/config.json
   sed -i '/#vlessgrpc$/a\#vlsg '"$user $exp"'\
@@ -486,7 +486,7 @@ function trialvless(){
     lastunlock_file="${limit_dir}/lastunlock-vless"
     mkdir -p "$limit_dir"
     touch "$limit_file" "$lock_file" "$ip_limit_file" "$iplock_file" "$lastunlock_file"
-    sed -i "/^$user /d" "$limit_file" "$lock_file" "$ip_limit_file" "$iplock_file" "$lastunlock_file"
+    sed -i "/^$user /d" "$limit_file" "$lock_file" "$ip_limit_file" "$iplock_file" "$lastunlock_file" "${limit_dir}/warn-vless" 2>/dev/null || true
     echo "$user $uuid $exp_display $quota 0" >> "$limit_file"
     echo "$user 1" >> "$ip_limit_file"
 

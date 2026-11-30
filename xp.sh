@@ -101,6 +101,7 @@ while read -r line; do
                 if [ -f "$SSH_LIMIT_FILE" ]; then
                     sed -i "/^$user /d" "$SSH_LIMIT_FILE"
                 fi
+                rm -f "/tmp/lock-$user" "/run/ssh-autokill/$user.unlock" "/run/ssh-autokill/$user.warn" 2>/dev/null || true
                 ;;
             vmess)
                 # Extract UUID from config or limit/lock files before deleting
@@ -115,7 +116,7 @@ while read -r line; do
                 sed -i "/^ *### $user /,/^ *},{/d" "$XRAY_CONFIG"
                 rm -f "$XRAY_DIR/$user-tls.json" "$XRAY_DIR/$user-none.json"
                 if [ -d "$XRAY_LIMIT_DIR" ]; then
-                    sed -i "/^$user /d" "$XRAY_LIMIT_DIR/vmess" "$XRAY_LIMIT_DIR/lock-vmess" "$XRAY_LIMIT_DIR/ip-vmess" "$XRAY_LIMIT_DIR/iplock-vmess" "$XRAY_LIMIT_DIR/lastunlock-vmess" "$XRAY_LIMIT_DIR/usage-vmess" 2>/dev/null || true
+                    sed -i "/^$user /d" "$XRAY_LIMIT_DIR/vmess" "$XRAY_LIMIT_DIR/lock-vmess" "$XRAY_LIMIT_DIR/ip-vmess" "$XRAY_LIMIT_DIR/iplock-vmess" "$XRAY_LIMIT_DIR/warn-vmess" "$XRAY_LIMIT_DIR/lastunlock-vmess" "$XRAY_LIMIT_DIR/usage-vmess" 2>/dev/null || true
                 fi
                 pass="$uuid"
                 ;;
@@ -129,7 +130,7 @@ while read -r line; do
                 sed -i "/^ *#vls $user /,/^ *},{/d" "$XRAY_CONFIG"
                 sed -i "/^ *#vlsg $user /,/^ *},{/d" "$XRAY_CONFIG"
                 if [ -d "$XRAY_LIMIT_DIR" ]; then
-                    sed -i "/^$user /d" "$XRAY_LIMIT_DIR/vless" "$XRAY_LIMIT_DIR/lock-vless" "$XRAY_LIMIT_DIR/ip-vless" "$XRAY_LIMIT_DIR/iplock-vless" "$XRAY_LIMIT_DIR/lastunlock-vless" "$XRAY_LIMIT_DIR/usage-vless" 2>/dev/null || true
+                    sed -i "/^$user /d" "$XRAY_LIMIT_DIR/vless" "$XRAY_LIMIT_DIR/lock-vless" "$XRAY_LIMIT_DIR/ip-vless" "$XRAY_LIMIT_DIR/iplock-vless" "$XRAY_LIMIT_DIR/warn-vless" "$XRAY_LIMIT_DIR/lastunlock-vless" "$XRAY_LIMIT_DIR/usage-vless" 2>/dev/null || true
                 fi
                 pass="$uuid"
                 ;;
@@ -143,7 +144,7 @@ while read -r line; do
                 sed -i "/^ *#tr $user /,/^ *},{/d" "$XRAY_CONFIG"
                 sed -i "/^ *#trg $user /,/^ *},{/d" "$XRAY_CONFIG"
                 if [ -d "$XRAY_LIMIT_DIR" ]; then
-                    sed -i "/^$user /d" "$XRAY_LIMIT_DIR/trojan" "$XRAY_LIMIT_DIR/lock-trojan" "$XRAY_LIMIT_DIR/ip-trojan" "$XRAY_LIMIT_DIR/iplock-trojan" "$XRAY_LIMIT_DIR/lastunlock-trojan" "$XRAY_LIMIT_DIR/usage-trojan" 2>/dev/null || true
+                    sed -i "/^$user /d" "$XRAY_LIMIT_DIR/trojan" "$XRAY_LIMIT_DIR/lock-trojan" "$XRAY_LIMIT_DIR/ip-trojan" "$XRAY_LIMIT_DIR/iplock-trojan" "$XRAY_LIMIT_DIR/warn-trojan" "$XRAY_LIMIT_DIR/lastunlock-trojan" "$XRAY_LIMIT_DIR/usage-trojan" 2>/dev/null || true
                 fi
                 pass="$uuid"
                 ;;
@@ -226,6 +227,7 @@ for orphan_proto in vmess vless trojan; do
                 "$XRAY_LIMIT_DIR/lock-$orphan_proto" \
                 "$XRAY_LIMIT_DIR/ip-$orphan_proto" \
                 "$XRAY_LIMIT_DIR/iplock-$orphan_proto" \
+                "$XRAY_LIMIT_DIR/warn-$orphan_proto" \
                 "$XRAY_LIMIT_DIR/lastunlock-$orphan_proto" \
                 "$XRAY_LIMIT_DIR/usage-$orphan_proto" 2>/dev/null || true
         fi

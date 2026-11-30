@@ -451,8 +451,11 @@ xray_autolock_menu() {
             local mins=5
             [[ "$opt_al" == "2" ]] && mins=10
             [[ "$opt_al" == "3" ]] && mins=15
-            mkdir -p /etc/xray
-            rm -f "$disabled_file"
+            mkdir -p /etc/xray /etc/xray/limit
+            rm -f "$disabled_file" /run/xray-iplock.lastscan
+            : > /etc/xray/limit/warn-vmess
+            : > /etc/xray/limit/warn-vless
+            : > /etc/xray/limit/warn-trojan
             echo "$mins" > "$dur_file"
             cat > "$cron_file" <<'EOF'
 # Xray AutoLock
@@ -462,12 +465,15 @@ EOF
             service cron reload >/dev/null 2>&1 || true
             service cron restart >/dev/null 2>&1 || true
             echo "======================================"
-            echo "  Xray AutoLock : ${mins} Minutes (Check: 1m)"
+            echo "  Xray AutoLock : ${mins} Minutes (Check: 5m)"
             echo "======================================"
             ;;
         4)
-            mkdir -p /etc/xray
-            rm -f "$cron_file"
+            mkdir -p /etc/xray /etc/xray/limit
+            rm -f "$cron_file" /run/xray-iplock.lastscan
+            : > /etc/xray/limit/warn-vmess
+            : > /etc/xray/limit/warn-vless
+            : > /etc/xray/limit/warn-trojan
             touch "$disabled_file"
             service cron reload >/dev/null 2>&1 || true
             service cron restart >/dev/null 2>&1 || true

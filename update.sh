@@ -38,6 +38,7 @@ chmod 644 /etc/cron.d/clear-xray-limit
 mkdir -p /etc/xray/limit
 touch /etc/xray/limit/ip-vmess /etc/xray/limit/ip-vless /etc/xray/limit/ip-trojan
 touch /etc/xray/limit/iplock-vmess /etc/xray/limit/iplock-vless /etc/xray/limit/iplock-trojan
+touch /etc/xray/limit/warn-vmess /etc/xray/limit/warn-vless /etc/xray/limit/warn-trojan
 touch /etc/xray/limit/lastunlock-vmess /etc/xray/limit/lastunlock-vless /etc/xray/limit/lastunlock-trojan
 if [ ! -f /etc/xray/autolock-duration.conf ] || ! grep -qE '^[0-9]+$' /etc/xray/autolock-duration.conf; then
     echo "5" > /etc/xray/autolock-duration.conf
