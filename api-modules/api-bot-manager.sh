@@ -1,5 +1,5 @@
 #!/bin/bash
-# Interactive script to setup Telegram Bot for API Auth
+# Interactive script: Setup Telegram Bot for API Auth
 BIRed='\033[1;91m'
 BIGreen='\033[1;92m'
 BIYellow='\033[1;93m'
