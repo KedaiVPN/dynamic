@@ -70,10 +70,10 @@ NOW_EPOCH=$(date -d "2026-11-29 20:30:00" +%s)
 cat > "$TMP/access.log" <<'EOF'
 2026/11/29 20:10:00 from 9.9.9.9:0 accepted tcp:1.1.1.1:443 email: alice
 2026/11/29 20:28:00 from 103.253.245.46:0 accepted tcp:1.1.1.1:443 email: alice
-2026/11/29 20:28:38 114.122.80.12:0 accepted tcp:8.8.8.8:443 email: alice
-2026/11/29 20:28:40 from tcp:[::ffff:180.244.1.2]:51234 accepted tcp:8.8.8.8:443 email: legacy
+2026/11/29 20:28:38.507192 114.122.80.12:0 accepted tcp:8.8.8.8:443 email: alice
+2026/11/29 20:28:40.123456 from tcp:[::ffff:180.244.1.2]:51234 accepted tcp:8.8.8.8:443 email: legacy
 2026/11/29 20:28:45 from 1.2.3.4:0 rejected proxy/vmess/encoding: invalid user
-2026/11/29 20:29:00 from 103.253.245.46:0 accepted tcp:8.8.8.8:443 email: bob
+2026/11/29 20:29:00.999001 103.253.245.46:0 accepted tcp:8.8.8.8:443 email: bob
 2026/11/29 20:29:10 from 127.0.0.1:0 accepted tcp:8.8.8.8:443 email: carol
 EOF
 

@@ -394,7 +394,7 @@ def norm_ip(addr):
     return addr
 
 line_re = re.compile(
-    r"^(\d{4}/\d{2}/\d{2}\s+\d{2}:\d{2}:\d{2})\s+(?:from\s+)?(\S+)\s+accepted\s+.*\bemail:\s*(\S+)"
+    r"^(\d{4}/\d{2}/\d{2}\s+\d{2}:\d{2}:\d{2})(?:\.\d+)?\s+(?:from\s+)?(\S+)\s+accepted\s+.*\bemail:\s*(\S+)"
 )
 pairs = set()
 with open(access_log, "r", errors="replace") as f:

@@ -115,8 +115,8 @@ TS_A=$(date -d "@$((T0 - 30))" '+%Y/%m/%d %H:%M:%S')
 TS_B=$(date -d "@$((T0 - 20))" '+%Y/%m/%d %H:%M:%S')
 
 cat > "$LOG" <<EOF
-${TS_A} from 10.10.1.1:0 accepted tcp:1.1.1.1:443 email: u_one
-${TS_B} from 10.10.1.2:0 accepted tcp:8.8.8.8:443 email: u_one
+${TS_A}.123456 from 10.10.1.1:0 accepted tcp:1.1.1.1:443 email: u_one
+${TS_B}.654321 10.10.1.2:0 accepted tcp:8.8.8.8:443 email: u_one
 ${TS_A} from 10.10.2.1:0 accepted tcp:1.1.1.1:443 email: u_two
 ${TS_B} from 10.10.2.2:0 accepted tcp:8.8.8.8:443 email: u_two
 ${TS_A} from 10.10.3.1:0 accepted tcp:1.1.1.1:443 email: u_q600
