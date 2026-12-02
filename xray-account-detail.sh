@@ -336,6 +336,12 @@ xray_check_user_logins() {
     local access_log="${3:-/var/log/xray/access.log}"
     local window_sec="${4:-${XRAY_CHECK_WINDOW_SEC:-300}}"
     local now_epoch="${5:-}"
+    local limit_dir="${6:-${XRAY_LIMIT_DIR:-/etc/xray/limit}}"
+    local xray_bin="${XRAY_BINARY:-/usr/local/bin/xray}"
+    local api_server="${XRAY_API_SERVER:-127.0.0.1:10085}"
+    local online_ttl="${XRAY_ONLINE_TTL_SEC:-90}"
+    local mode_file="${XRAY_AUTOLOCK_MODE_FILE:-/etc/xray/autolock-mode.conf}"
+    local disable_api="${XRAY_DISABLE_ONLINE_API:-0}"
     local marker marker_grpc title
 
     [[ "$protocol" =~ ^(vmess|vless|trojan)$ ]] || return 2
@@ -346,36 +352,106 @@ xray_check_user_logins() {
         trojan) marker="#tr"; marker_grpc="#trg"; title="User Trojan Login" ;;
     esac
 
-    local BIYellow='\033[1;93m' BIWhite='\033[1;97m' NC='\033[0m'
+    local BIYellow='\033[1;93m' BIGreen='\033[1;92m' BIRed='\033[1;91m' BIWhite='\033[1;97m' Dim='\033[0;37m' NC='\033[0m'
     _xray_ui_box_header "${title^^}"
-    echo -e " ${BIYellow}Username        | IP Address${NC}"
-    _xray_ui_divider
 
     local entries
-    entries=$(python3 - "$config_file" "$access_log" "$marker" "$marker_grpc" "$window_sec" "$now_epoch" <<'PY'
+    entries=$(python3 - "$protocol" "$config_file" "$access_log" "$marker" "$marker_grpc" "$window_sec" "$now_epoch" "$limit_dir" "$xray_bin" "$api_server" "$online_ttl" "$mode_file" "$disable_api" <<'PY'
 import datetime
+import ipaddress
+import json
 import os
 import re
+import subprocess
 import sys
 
-config_file, access_log, m1, m2, win_s, now_s = sys.argv[1:7]
+(
+    proto,
+    config_file,
+    access_log,
+    m1,
+    m2,
+    win_s,
+    now_s,
+    limit_dir,
+    xray_bin,
+    api_server,
+    ttl_s,
+    mode_file,
+    disable_api_s,
+) = sys.argv[1:14]
+
 window = int(win_s) if win_s.isdigit() and int(win_s) > 0 else 300
 now_ts = int(now_s) if now_s.isdigit() else int(datetime.datetime.now().timestamp())
+online_ttl = int(ttl_s) if ttl_s.isdigit() and int(ttl_s) > 0 else 90
+disable_api = disable_api_s == "1"
 cutoff = now_ts - window
+warn_ttl = 900
+
+detect_mode = "balanced"
+if mode_file and os.path.isfile(mode_file):
+    try:
+        with open(mode_file, "r", errors="replace") as f:
+            raw_m = f.read().strip().lower()
+        if raw_m in ("balanced", "strict"):
+            detect_mode = raw_m
+    except OSError:
+        pass
 
 users = set()
-if os.path.isfile(config_file):
+if config_file and os.path.isfile(config_file):
     with open(config_file, "r", errors="replace") as f:
         for line in f:
             parts = line.split()
             if len(parts) >= 2 and parts[0] in (m1, m2):
                 users.add(parts[1])
 
-if not users or not os.path.isfile(access_log):
-    sys.exit(0)
+def read_kv_int(path):
+    res = {}
+    if not path or not os.path.isfile(path):
+        return res
+    with open(path, "r", errors="replace") as f:
+        for line in f:
+            p = line.split()
+            if len(p) >= 2 and p[1].isdigit():
+                res[p[0]] = int(p[1])
+    return res
 
-def norm_ip(addr):
+ip_map = read_kv_int(os.path.join(limit_dir, f"ip-{proto}")) if limit_dir else {}
+warn_map = read_kv_int(os.path.join(limit_dir, f"warn-{proto}")) if limit_dir else {}
+limit_rows = {}
+if limit_dir:
+    lim_path = os.path.join(limit_dir, proto)
+    if os.path.isfile(lim_path):
+        with open(lim_path, "r", errors="replace") as f:
+            for line in f:
+                p = line.split()
+                if len(p) >= 4:
+                    q = int(p[3]) if p[3].isdigit() else None
+                    c5 = int(p[4]) if len(p) >= 5 and p[4].isdigit() else None
+                    limit_rows[p[0]] = (q, c5)
+
+def resolve_ip_limit(user):
+    if user in ip_map:
+        return ip_map[user]
+    row = limit_rows.get(user)
+    if not row:
+        return 0
+    quota, col5 = row
+    if col5 is not None and 1 <= col5 <= 100:
+        return col5
+    if quota is None or quota == 0:
+        return 0
+    if quota <= 200:
+        return 1
+    if quota <= 400:
+        return 2
+    return 4
+
+def norm_ip_info(addr):
     addr = addr.strip()
+    if not addr:
+        return None
     if addr.startswith("tcp:") or addr.startswith("udp:"):
         addr = addr[4:]
     if addr.startswith("["):
@@ -391,44 +467,321 @@ def norm_ip(addr):
                 addr = head
     if addr.startswith("::ffff:"):
         addr = addr[7:]
-    return addr
+    try:
+        ip_obj = ipaddress.ip_address(addr)
+    except ValueError:
+        return None
+    if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped is not None:
+        ip_obj = ip_obj.ipv4_mapped
+    if ip_obj.is_loopback or ip_obj.is_unspecified:
+        return None
+    if ip_obj.version == 4:
+        ip_str = str(ip_obj)
+        net24 = str(ipaddress.ip_network(f"{ip_str}/24", strict=False))
+        return (ip_str, 4, net24, ip_str)
+    ip_str = str(ip_obj)
+    net64 = str(ipaddress.ip_network(f"{ip_str}/64", strict=False))
+    return (net64, 6, net64, ip_str)
 
-line_re = re.compile(
-    r"^(\d{4}/\d{2}/\d{2}\s+\d{2}:\d{2}:\d{2})(?:\.\d+)?\s+(?:from\s+)?(\S+)\s+accepted\s+.*\bemail:\s*(\S+)"
-)
-pairs = set()
-with open(access_log, "r", errors="replace") as f:
-    for line in f:
-        if " accepted " not in line or " email: " not in line:
-            continue
-        m = line_re.match(line)
-        if not m:
-            continue
-        ts_str, src, email = m.groups()
-        if email not in users:
-            continue
-        try:
-            ts = int(datetime.datetime.strptime(ts_str, "%Y/%m/%d %H:%M:%S").timestamp())
-        except ValueError:
-            continue
-        if ts < cutoff or ts > now_ts + 60:
-            continue
-        ip = norm_ip(src)
-        if ip:
-            pairs.add((email, ip))
+def merge_record(bucket, info, ts, is_live):
+    ip_id, fam, sub, disp = info
+    rec = bucket.get(ip_id)
+    if rec is None:
+        bucket[ip_id] = {
+            "hits": 1,
+            "first_ts": ts,
+            "last_ts": ts,
+            "family": fam,
+            "subnet": sub,
+            "display_ips": {disp},
+            "is_live": is_live,
+        }
+    else:
+        rec["hits"] += 1
+        if ts < rec["first_ts"]:
+            rec["first_ts"] = ts
+        if ts > rec["last_ts"]:
+            rec["last_ts"] = ts
+        rec["display_ips"].add(disp)
+        if is_live:
+            rec["is_live"] = True
 
-for email, ip in sorted(pairs):
-    print(f"{email}|{ip}")
+def evaluate_identities(ip_dict):
+    if not ip_dict:
+        return 0, 0, 0
+    if detect_mode == "balanced":
+        by_subnet24 = {}
+        final_map = {}
+        for ip_id, rec in ip_dict.items():
+            if rec["family"] == 4:
+                by_subnet24.setdefault(rec["subnet"], []).append((ip_id, rec))
+            else:
+                final_map[ip_id] = rec
+        for subnet, items in by_subnet24.items():
+            if len(items) == 1:
+                ip_id, rec = items[0]
+                final_map[ip_id] = rec
+                continue
+            events = []
+            for _, rec in items:
+                events.append((rec["first_ts"], 1))
+                events.append((rec["last_ts"] + 5, -1))
+            events.sort(key=lambda x: (x[0], x[1]))
+            cur = 0
+            max_conc = 0
+            for _, delta in events:
+                cur += delta
+                if cur > max_conc:
+                    max_conc = cur
+            if max_conc <= 1:
+                items_sorted = sorted(items, key=lambda kv: (kv[1]["last_ts"], kv[0]))
+                rep_ip, rep_rec = items_sorted[-1]
+                final_map[rep_ip] = rep_rec
+            else:
+                for ip_id, rec in items:
+                    final_map[ip_id] = rec
+    else:
+        final_map = ip_dict
+
+    v4_count = sum(1 for rec in final_map.values() if rec["family"] == 4)
+    v6_count = sum(1 for rec in final_map.values() if rec["family"] == 6)
+    if detect_mode == "balanced":
+        effective = max(v4_count, v6_count)
+    else:
+        effective = v4_count + v6_count
+    return effective, v4_count, v6_count
+
+api_ok = False
+live_by_user = {}
+if users and not disable_api and xray_bin and os.path.isfile(xray_bin) and os.access(xray_bin, os.X_OK):
+    try:
+        proc = subprocess.run(
+            [xray_bin, "api", "statsonlineiplist", f"--server={api_server}", "-all"],
+            capture_output=True,
+            text=True,
+            timeout=2,
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            payload = json.loads(proc.stdout)
+            users_list = payload.get("users")
+            if isinstance(users_list, list):
+                api_ok = True
+                for uobj in users_list:
+                    if not isinstance(uobj, dict):
+                        continue
+                    email = uobj.get("email") or ""
+                    if email not in users:
+                        continue
+                    for entry in (uobj.get("ips") or []):
+                        if not isinstance(entry, dict):
+                            continue
+                        raw_ip = entry.get("ip") or ""
+                        last_seen = entry.get("lastSeen", entry.get("last_seen", now_ts))
+                        try:
+                            last_seen = int(last_seen)
+                        except (TypeError, ValueError):
+                            last_seen = now_ts
+                        if last_seen > 0 and (now_ts - last_seen) > online_ttl:
+                            continue
+                        info = norm_ip_info(raw_ip)
+                        if info is None:
+                            continue
+                        ts_val = last_seen if last_seen > 0 else now_ts
+                        merge_record(live_by_user.setdefault(email, {}), info, ts_val, True)
+        else:
+            err_txt = (proc.stderr or "") + (proc.stdout or "")
+            if "-all" in err_txt and "not defined" in err_txt and len(users) <= 25:
+                api_ok = True
+                for email in sorted(users):
+                    p2 = subprocess.run(
+                        [xray_bin, "api", "statsonlineiplist", f"--server={api_server}", "-email", email],
+                        capture_output=True,
+                        text=True,
+                        timeout=2,
+                    )
+                    if p2.returncode != 0 or not p2.stdout.strip():
+                        continue
+                    d2 = json.loads(p2.stdout)
+                    ips_map = d2.get("ips")
+                    if isinstance(ips_map, dict):
+                        for raw_ip, last_seen in ips_map.items():
+                            try:
+                                last_seen = int(last_seen)
+                            except (TypeError, ValueError):
+                                last_seen = now_ts
+                            if last_seen > 0 and (now_ts - last_seen) > online_ttl:
+                                continue
+                            info = norm_ip_info(raw_ip)
+                            if info is None:
+                                continue
+                            ts_val = last_seen if last_seen > 0 else now_ts
+                            merge_record(live_by_user.setdefault(email, {}), info, ts_val, True)
+    except Exception:
+        pass
+
+log_by_user = {}
+if users and access_log and os.path.isfile(access_log):
+    line_re = re.compile(
+        r"^(\d{4}/\d{2}/\d{2}\s+\d{2}:\d{2}:\d{2})(?:\.\d+)?\s+(?:from\s+)?(\S+)\s+accepted\s+.*\bemail:\s*(\S+)"
+    )
+    with open(access_log, "r", errors="replace") as f:
+        for line in f:
+            if " accepted " not in line or " email: " not in line:
+                continue
+            m = line_re.match(line)
+            if not m:
+                continue
+            ts_str, src, email = m.groups()
+            if email not in users:
+                continue
+            try:
+                ts = int(datetime.datetime.strptime(ts_str, "%Y/%m/%d %H:%M:%S").timestamp())
+            except ValueError:
+                continue
+            if ts < cutoff or ts > now_ts + 60:
+                continue
+            info = norm_ip_info(src)
+            if info is None:
+                continue
+            merge_record(log_by_user.setdefault(email, {}), info, ts, False)
+
+print(f"META|{detect_mode}|{1 if api_ok else 0}|{online_ttl}|{window}")
+
+active_users = sorted(set(live_by_user.keys()) | set(log_by_user.keys()))
+total_est_hp = 0
+warn_users = 0
+multi_net_users = 0
+
+for email in active_users:
+    live_dict = live_by_user.get(email, {})
+    log_dict = log_by_user.get(email, {})
+    eval_dict = live_dict if live_dict else log_dict
+
+    est_hp, _, _ = evaluate_identities(eval_dict)
+    ip_limit = resolve_ip_limit(email)
+
+    live_disp = {}
+    for rec in live_dict.values():
+        for disp in rec["display_ips"]:
+            live_disp[disp] = (rec["family"], rec["subnet"])
+
+    log_disp = {}
+    for rec in log_dict.values():
+        for disp in rec["display_ips"]:
+            if disp not in live_disp:
+                log_disp[disp] = (rec["family"], rec["subnet"])
+
+    all_disp = {}
+    all_disp.update(live_disp)
+    all_disp.update(log_disp)
+
+    v4_subs = {sub for fam, sub in all_disp.values() if fam == 4}
+    v6_subs = {sub for fam, sub in all_disp.values() if fam == 6}
+    total_ips = len(all_disp)
+
+    if total_ips == 1:
+        pattern = "SINGLE"
+    elif est_hp >= 2:
+        if len(v4_subs) <= 1 and not v6_subs:
+            pattern = "SAME /24 (STRICT)" if detect_mode == "strict" else "CGNAT CONC"
+        else:
+            pattern = "MULTI-NET"
+            multi_net_users += 1
+    else:
+        if v4_subs and v6_subs and not (live_disp and log_disp and len(v4_subs) > 1):
+            pattern = "DUAL-STACK"
+        elif v6_subs and not v4_subs:
+            pattern = "IPv6 /64"
+        elif len(v4_subs) == 1 and not v6_subs:
+            pattern = "CGNAT /24"
+        elif live_disp and log_disp:
+            pattern = "LIVE+LOG"
+        else:
+            pattern = "SINGLE"
+
+    warn_ts = warn_map.get(email, 0)
+    is_warned = warn_ts > 0 and 0 <= (now_ts - warn_ts) <= warn_ttl
+    if is_warned:
+        status = "WARN 1/2"
+        warn_users += 1
+    elif ip_limit > 0 and est_hp > ip_limit:
+        status = "OVER LIMIT"
+    elif est_hp >= 2 and ip_limit == 0:
+        status = "MULTI-HP"
+    else:
+        status = "SAFE"
+
+    total_est_hp += est_hp
+    lim_str = str(ip_limit) if ip_limit > 0 else "UNL"
+    print(f"USER|{email}|{est_hp}|{lim_str}|{pattern}|{status}|{len(live_disp)}|{len(log_disp)}")
+
+    ip_rows = [(disp, "LIVE") for disp in sorted(live_disp.keys())] + [
+        (disp, "LOG") for disp in sorted(log_disp.keys())
+    ]
+    for idx, (disp, tag) in enumerate(ip_rows):
+        branch = "└─" if idx == len(ip_rows) - 1 else "├─"
+        print(f"IP|{email}|{branch}|{disp}|{tag}")
+
+print(f"SUM|{len(active_users)}|{total_est_hp}|{warn_users}|{multi_net_users}")
 PY
     )
 
-    if [[ -n "$entries" ]]; then
-        while IFS='|' read -r user ip; do
-            [[ -n "$user" ]] || continue
-            printf " %-15s | %s\n" "$user" "$ip"
-        done <<< "$entries"
-    else
+    local mode_label="Balanced" api_label="OFF (LOG)" ttl_disp="$online_ttl" win_disp="$window_sec"
+    local active_cnt=0 total_hp=0 warn_cnt=0 multinet_cnt=0
+    local rec_type f1 f2 f3 f4 f5 f6 f7
+
+    while IFS='|' read -r rec_type f1 f2 f3 f4 f5 f6 f7; do
+        if [[ "$rec_type" == "META" ]]; then
+            [[ "$f1" == "strict" ]] && mode_label="Strict" || mode_label="Balanced"
+            local api_color="$BIYellow"
+            if [[ "$f2" == "1" ]]; then
+                api_label="ON (${f3}s)"
+                api_color="$BIGreen"
+            else
+                api_label="OFF (LOG)"
+            fi
+            ttl_disp="$f3"
+            win_disp="$f4"
+            echo -e " ${BIWhite}Mode: ${BIYellow}${mode_label}${NC} | ${BIWhite}LIVE: ${api_color}${api_label}${NC} | ${BIWhite}LOG: ${win_disp}s${NC}"
+            echo -e " ${BIYellow}Username         | Est HP    | Pola & Status${NC}"
+            _xray_ui_divider
+            break
+        fi
+    done <<< "$entries"
+
+    local has_users=0
+    while IFS='|' read -r rec_type f1 f2 f3 f4 f5 f6 f7; do
+        case "$rec_type" in
+            USER)
+                has_users=1
+                local st_color="$BIGreen"
+                case "$f5" in
+                    "WARN 1/2") st_color="$BIRed" ;;
+                    "OVER LIMIT"|"MULTI-HP") st_color="$BIYellow" ;;
+                esac
+                local hp_col="~${f2}/${f3} HP"
+                printf " ${BIWhite}%-16s${NC} | %-9s | %-10s %b[%s]%b\n" \
+                    "$f1" "$hp_col" "$f4" "$st_color" "$f5" "$NC"
+                ;;
+            IP)
+                local tag_color="$Dim"
+                [[ "$f4" == "LIVE" ]] && tag_color="$BIGreen"
+                printf "   %s %-36s %b[%s]%b\n" "$f2" "$f3" "$tag_color" "$f4" "$NC"
+                ;;
+            SUM)
+                active_cnt="$f1"
+                total_hp="$f2"
+                warn_cnt="$f3"
+                multinet_cnt="$f4"
+                ;;
+        esac
+    done <<< "$entries"
+
+    if (( has_users == 0 )); then
         echo -e " ${BIYellow}No active ${protocol^} user login${NC}"
+    else
+        _xray_ui_divider
+        echo -e " ${BIWhite}Active: ${active_cnt} akun | Est: ~${total_hp} HP | Warn: ${warn_cnt} | Multi-Net: ${multinet_cnt}${NC}"
     fi
 
     _xray_ui_box_footer
