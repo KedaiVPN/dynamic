@@ -894,19 +894,181 @@ EOF
 if [ -x /usr/bin/custom-path ] && [ -s /etc/xray/custom-path-aliases.conf ]; then
     /usr/bin/custom-path --sync >/dev/null 2>&1 || true
 fi
-# Ensure Xray config enables statsUserOnline in policy.levels.0 (preserve # markers intact)
-if [ -f /etc/xray/config.json ] && ! grep -q '"statsUserOnline"' /etc/xray/config.json 2>/dev/null; then
-    python3 - <<'PY' /etc/xray/config.json 2>/dev/null || true
+# Ensure Xray config enables statsUserOnline in policy.levels.0 and trustedXForwardedFor for v26+ (preserve # markers intact)
+XRAY_CONFIG_CHANGED=0
+if [ -f /etc/xray/config.json ]; then
+    py_rc=0
+    python3 - <<'PY' /etc/xray/config.json 2>/dev/null || py_rc=$?
+import re
 import sys
+
 path = sys.argv[1]
 with open(path, 'r', errors='replace') as f:
     txt = f.read()
+
+orig = txt
+
 needle = '"statsUserDownlink": true,'
 if needle in txt and '"statsUserOnline"' not in txt:
     txt = txt.replace(needle, '"statsUserOnline": true,\n        ' + needle, 1)
+
+def find_matching_brace(s, open_idx):
+    depth = 0
+    in_str = False
+    esc = False
+    in_comment = False
+    pos = open_idx
+    n = len(s)
+    while pos < n:
+        ch = s[pos]
+        if in_comment:
+            if ch == '\n':
+                in_comment = False
+        elif in_str:
+            if esc:
+                esc = False
+            elif ch == '\\':
+                esc = True
+            elif ch == '"':
+                in_str = False
+        else:
+            if ch == '#':
+                in_comment = True
+            elif ch == '"':
+                in_str = True
+            elif ch == '{':
+                depth += 1
+            elif ch == '}':
+                depth -= 1
+                if depth == 0:
+                    return pos
+        pos += 1
+    return -1
+
+def inject_trusted_xff(cfg_txt):
+    out = []
+    i = 0
+    for m in re.finditer(r'"streamSettings"\s*:\s*\{', cfg_txt):
+        if m.start() < i:
+            continue
+        open_idx = m.end() - 1
+        close_idx = find_matching_brace(cfg_txt, open_idx)
+        if close_idx == -1:
+            continue
+        out.append(cfg_txt[i:m.start()])
+        block = cfg_txt[m.start():close_idx + 1]
+        if '"trustedXForwardedFor"' not in block:
+            sock_m = re.search(r'"sockopt"\s*:\s*\{', block)
+            if sock_m:
+                s_open = sock_m.end() - 1
+                s_close = find_matching_brace(block, s_open)
+                if s_close != -1:
+                    s_inner = block[:s_close].rstrip()
+                    line_start = block.rfind('\n', 0, sock_m.start()) + 1
+                    s_indent = re.match(r'[ \t]*', block[line_start:sock_m.start()]).group(0)
+                    has_fields = bool(block[s_open + 1:s_close].strip())
+                    sep = ',\n' if has_fields else '\n'
+                    block = (
+                        s_inner
+                        + sep
+                        + s_indent
+                        + '  "trustedXForwardedFor": ["X-Forwarded-For"]\n'
+                        + s_indent
+                        + block[s_close:]
+                    )
+            else:
+                inner = cfg_txt[m.start():close_idx].rstrip()
+                line_start = cfg_txt.rfind('\n', 0, m.start()) + 1
+                indent = re.match(r'[ \t]*', cfg_txt[line_start:m.start()]).group(0)
+                has_fields = bool(cfg_txt[open_idx + 1:close_idx].strip())
+                sep = ',\n' if has_fields else '\n'
+                block = (
+                    inner
+                    + sep
+                    + indent
+                    + '  "sockopt": {\n'
+                    + indent
+                    + '    "trustedXForwardedFor": ["X-Forwarded-For"]\n'
+                    + indent
+                    + '  }\n'
+                    + indent
+                    + '}'
+                )
+        out.append(block)
+        i = close_idx + 1
+    out.append(cfg_txt[i:])
+    return ''.join(out)
+
+txt = inject_trusted_xff(txt)
+
+if txt != orig:
     with open(path, 'w') as f:
         f.write(txt)
+    sys.exit(10)
+sys.exit(0)
 PY
+    if [ "$py_rc" -eq 10 ]; then
+        XRAY_CONFIG_CHANGED=1
+    fi
+fi
+
+# Upgrade default Xray-core binary to v26.11.9 if installed version is older than 26.11.9
+TARGET_XRAY_VERSION="v26.11.9"
+XRAY_BIN_PATH="/usr/local/bin/xray"
+XRAY_UPGRADED=0
+CURRENT_XRAY_VER=""
+if [ -x "$XRAY_BIN_PATH" ]; then
+    CURRENT_XRAY_VER=$("$XRAY_BIN_PATH" version 2>/dev/null | awk '/^Xray /{print $2; exit}')
+fi
+if python3 - "$CURRENT_XRAY_VER" "${TARGET_XRAY_VERSION#v}" <<'PY'
+import sys
+def parse_ver(s):
+    parts = []
+    for p in (s or "").lstrip("v").split("."):
+        digits = "".join(c for c in p if c.isdigit())
+        if digits:
+            parts.append(int(digits))
+    return tuple(parts)
+cur = parse_ver(sys.argv[1])
+tgt = parse_ver(sys.argv[2])
+sys.exit(0 if (not cur or cur < tgt) else 1)
+PY
+then
+    arch=$(uname -m)
+    xraycore_link=""
+    if [ "$arch" = "x86_64" ]; then
+        xraycore_link="https://github.com/XTLS/Xray-core/releases/download/${TARGET_XRAY_VERSION}/Xray-linux-64.zip"
+    elif [ "$arch" = "aarch64" ]; then
+        xraycore_link="https://github.com/XTLS/Xray-core/releases/download/${TARGET_XRAY_VERSION}/Xray-linux-arm64-v8a.zip"
+    fi
+    if [ -n "$xraycore_link" ]; then
+        echo -e "[ ${GREEN}INFO${NC} ] Upgrading Xray-core (${CURRENT_XRAY_VER:-missing} -> ${TARGET_XRAY_VERSION})..."
+        xray_tmp_dir=$(mktemp -d)
+        if download_with_retry "$xraycore_link" "${xray_tmp_dir}/xray.zip" 4 2 && unzip -tq "${xray_tmp_dir}/xray.zip" >/dev/null 2>&1; then
+            unzip -oq "${xray_tmp_dir}/xray.zip" -d "$xray_tmp_dir" >/dev/null 2>&1 || true
+            new_xray_bin="${xray_tmp_dir}/xray"
+            if [ ! -f "$new_xray_bin" ]; then
+                new_xray_bin=$(find "$xray_tmp_dir" -type f -name "xray" | head -n 1)
+            fi
+            if [ -n "$new_xray_bin" ] && [ -f "$new_xray_bin" ]; then
+                chmod +x "$new_xray_bin"
+                if [ ! -f /etc/xray/config.json ] || "$new_xray_bin" run -test -config /etc/xray/config.json >/dev/null 2>&1; then
+                    mv -f "$new_xray_bin" "$XRAY_BIN_PATH"
+                    chmod +x "$XRAY_BIN_PATH"
+                    XRAY_UPGRADED=1
+                    echo -e "[ ${GREEN}OK${NC} ] Xray-core upgraded to ${TARGET_XRAY_VERSION}."
+                else
+                    echo -e "[ ${RED}ERROR${NC} ] Xray ${TARGET_XRAY_VERSION} config validation failed; keeping existing binary."
+                fi
+            fi
+        else
+            echo -e "[ ${RED}ERROR${NC} ] Gagal mengunduh Xray ${TARGET_XRAY_VERSION}; mempertahankan versi lama."
+        fi
+        rm -rf "$xray_tmp_dir"
+    fi
+fi
+
+if [ "$XRAY_CONFIG_CHANGED" -eq 1 ] || [ "$XRAY_UPGRADED" -eq 1 ]; then
     systemctl restart xray >/dev/null 2>&1 || true
 fi
 systemctl restart nginx >/dev/null 2>&1

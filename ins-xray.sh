@@ -420,9 +420,8 @@ rm -f /etc/nginx/conf.d/vps.conf
 
 # Install Xray #
 #==========#
-# Use specific stable version known to work (v24.11.30) instead of latest (v26+)
-# to avoid deprecation issues with VMess/WebSocket
-latest_version="v24.11.30"
+# Use pinned verified Xray v26 release (supports statsonlineiplist -all and trustedXForwardedFor)
+latest_version="v26.11.9"
 
 # Detect Architecture
 arch=$(uname -m)
@@ -864,156 +863,180 @@ cat <<EOF> /etc/xray/config.json
              }
           ]
        },
-       "streamSettings":{
-         "network": "ws",
-            "wsSettings": {
-                "path": "/vless"
-          }
-        }
-     },
-     {
-     "listen": "127.0.0.1",
-     "port": 10002,
-     "protocol": "vmess",
-      "settings": {
-            "clients": [
-               {
-                 "id": "${uuid}",
-                 "alterId": 0
-#vmess
-             }
-          ]
-       },
-       "streamSettings":{
-         "network": "ws",
-            "wsSettings": {
-                "path": "/vmess"
-          }
-        }
-     },
-     {
-     "listen": "127.0.0.1",
-     "port": 10003,
-     "protocol": "trojan",
-      "settings": {
-          "decryption":"none",		
+      "streamSettings":{
+        "network": "ws",
+           "wsSettings": {
+               "path": "/vless"
+         },
+         "sockopt": {
+           "trustedXForwardedFor": ["X-Forwarded-For"]
+         }
+       }
+    },
+    {
+    "listen": "127.0.0.1",
+    "port": 10002,
+    "protocol": "vmess",
+     "settings": {
            "clients": [
               {
-                 "password": "${uuid}"
-#trojanws
-              }
-          ],
-         "udp": true
-       },
-       "streamSettings":{
-           "network": "ws",
-           "wsSettings": {
-               "path": "/trojan-ws"
+                "id": "${uuid}",
+                "alterId": 0
+#vmess
             }
-         }
-     },
-    {
-         "listen": "127.0.0.1",
-        "port": 10004,
-        "protocol": "shadowsocks",
-        "settings": {
-           "clients": [
-           {
-           "method": "aes-128-gcm",
-          "password": "${uuid}"
-#ssws
-           }
-          ],
-          "network": "tcp,udp"
-       },
-       "streamSettings":{
-          "network": "ws",
-             "wsSettings": {
-               "path": "/ss-ws"
-           }
-        }
-     },	
-      {
-        "listen": "127.0.0.1",
-        "port": 10005,
-        "protocol": "vless",
-        "settings": {
-         "decryption":"none",
-           "clients": [
-             {
-               "id": "${uuid}"
-#vlessgrpc
-             }
-          ]
-       },
-          "streamSettings":{
-             "network": "grpc",
-             "grpcSettings": {
-                "serviceName": "vless-grpc"
-           }
-        }
-     },
-     {
-      "listen": "127.0.0.1",
-      "port": 10006,
-     "protocol": "vmess",
-      "settings": {
-            "clients": [
-               {
-                 "id": "${uuid}",
-                 "alterId": 0
-#vmessgrpc
-             }
-          ]
-       },
-       "streamSettings":{
-         "network": "grpc",
-            "grpcSettings": {
-                "serviceName": "vmess-grpc"
-          }
-        }
-     },
-     {
-        "listen": "127.0.0.1",
-        "port": 10007,
-        "protocol": "trojan",
-        "settings": {
-          "decryption":"none",
-             "clients": [
-               {
-                 "password": "${uuid}"
-#trojangrpc
-               }
-           ]
-        },
-         "streamSettings":{
-         "network": "grpc",
-           "grpcSettings": {
-               "serviceName": "trojan-grpc"
-         }
-      }
-   },
-   {
-    "listen": "127.0.0.1",
-    "port": 10008,
-    "protocol": "shadowsocks",
-    "settings": {
-        "clients": [
-          {
-             "method": "aes-128-gcm",
-             "password": "${uuid}"
-#ssgrpc
-           }
-         ],
-           "network": "tcp,udp"
+         ]
       },
-    "streamSettings":{
-     "network": "grpc",
-        "grpcSettings": {
-           "serviceName": "ss-grpc"
+      "streamSettings":{
+        "network": "ws",
+           "wsSettings": {
+               "path": "/vmess"
+         },
+         "sockopt": {
+           "trustedXForwardedFor": ["X-Forwarded-For"]
+         }
+       }
+    },
+    {
+    "listen": "127.0.0.1",
+    "port": 10003,
+    "protocol": "trojan",
+     "settings": {
+         "decryption":"none",		
+          "clients": [
+             {
+                "password": "${uuid}"
+#trojanws
+             }
+         ],
+        "udp": true
+      },
+      "streamSettings":{
+          "network": "ws",
+          "wsSettings": {
+              "path": "/trojan-ws"
+           },
+          "sockopt": {
+              "trustedXForwardedFor": ["X-Forwarded-For"]
+           }
+        }
+    },
+   {
+        "listen": "127.0.0.1",
+       "port": 10004,
+       "protocol": "shadowsocks",
+       "settings": {
+          "clients": [
+          {
+          "method": "aes-128-gcm",
+         "password": "${uuid}"
+#ssws
+          }
+         ],
+         "network": "tcp,udp"
+      },
+      "streamSettings":{
+         "network": "ws",
+            "wsSettings": {
+              "path": "/ss-ws"
+          },
+         "sockopt": {
+            "trustedXForwardedFor": ["X-Forwarded-For"]
           }
        }
-    }	
+   },	
+     {
+       "listen": "127.0.0.1",
+       "port": 10005,
+       "protocol": "vless",
+       "settings": {
+        "decryption":"none",
+          "clients": [
+            {
+              "id": "${uuid}"
+#vlessgrpc
+            }
+         ]
+      },
+         "streamSettings":{
+            "network": "grpc",
+            "grpcSettings": {
+               "serviceName": "vless-grpc"
+          },
+          "sockopt": {
+               "trustedXForwardedFor": ["X-Forwarded-For"]
+          }
+       }
+    },
+    {
+     "listen": "127.0.0.1",
+     "port": 10006,
+    "protocol": "vmess",
+     "settings": {
+           "clients": [
+              {
+                "id": "${uuid}",
+                "alterId": 0
+#vmessgrpc
+            }
+         ]
+      },
+      "streamSettings":{
+        "network": "grpc",
+           "grpcSettings": {
+               "serviceName": "vmess-grpc"
+         },
+         "sockopt": {
+           "trustedXForwardedFor": ["X-Forwarded-For"]
+         }
+       }
+    },
+    {
+       "listen": "127.0.0.1",
+       "port": 10007,
+       "protocol": "trojan",
+       "settings": {
+         "decryption":"none",
+            "clients": [
+              {
+                "password": "${uuid}"
+#trojangrpc
+              }
+          ]
+       },
+        "streamSettings":{
+        "network": "grpc",
+          "grpcSettings": {
+              "serviceName": "trojan-grpc"
+        },
+        "sockopt": {
+              "trustedXForwardedFor": ["X-Forwarded-For"]
+        }
+     }
+  },
+  {
+   "listen": "127.0.0.1",
+   "port": 10008,
+   "protocol": "shadowsocks",
+   "settings": {
+       "clients": [
+         {
+            "method": "aes-128-gcm",
+            "password": "${uuid}"
+#ssgrpc
+          }
+        ],
+          "network": "tcp,udp"
+     },
+   "streamSettings":{
+    "network": "grpc",
+       "grpcSettings": {
+          "serviceName": "ss-grpc"
+         },
+       "sockopt": {
+          "trustedXForwardedFor": ["X-Forwarded-For"]
+         }
+      }
+   }	
   ],
   "outbounds": [
     {
