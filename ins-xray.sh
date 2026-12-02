@@ -633,6 +633,13 @@ geo $is_cf_edge {
     104.24.0.0/14 1;
     172.64.0.0/13 1;
     131.0.72.0/22 1;
+    2400:cb00::/32 1;
+    2606:4700::/32 1;
+    2803:f800::/32 1;
+    2405:b500::/32 1;
+    2405:8100::/32 1;
+    2a06:98c0::/29 1;
+    2c0f:f248::/32 1;
 }
 
 map $is_cf_edge $cf_connecting_ip_trusted {
@@ -1073,6 +1080,7 @@ cat <<EOF> /etc/xray/config.json
   "policy": {
     "levels": {
       "0": {
+        "statsUserOnline": true,
         "statsUserDownlink": true,
         "statsUserUplink": true
       }

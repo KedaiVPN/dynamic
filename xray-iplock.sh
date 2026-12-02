@@ -11,9 +11,19 @@ XRAY_LIMIT_DIR="${XRAY_LIMIT_DIR:-/etc/xray/limit}"
 XRAY_ACCESS_LOG="${XRAY_ACCESS_LOG:-/var/log/xray/access.log}"
 XRAY_EXP_DB="${XRAY_EXP_DB:-/etc/expired-users.db}"
 XRAY_AUTOLOCK_DURATION_FILE="${XRAY_AUTOLOCK_DURATION_FILE:-/etc/xray/autolock-duration.conf}"
+XRAY_AUTOLOCK_MODE_FILE="${XRAY_AUTOLOCK_MODE_FILE:-/etc/xray/autolock-mode.conf}"
+XRAY_AUTOLOCK_MODE="${XRAY_AUTOLOCK_MODE:-}"
 XRAY_AUTOLOCK_DISABLED_FILE="${XRAY_AUTOLOCK_DISABLED_FILE:-/etc/xray/autolock-disabled}"
 XRAY_IPLOCK_LOG="${XRAY_IPLOCK_LOG:-/root/log-xray-iplock.txt}"
+XRAY_BINARY="${XRAY_BINARY:-/usr/local/bin/xray}"
+XRAY_API_SERVER="${XRAY_API_SERVER:-127.0.0.1:10085}"
+XRAY_DISABLE_ONLINE_API="${XRAY_DISABLE_ONLINE_API:-0}"
+XRAY_ONLINE_TTL_SEC="${XRAY_ONLINE_TTL_SEC:-90}"
 XRAY_IPLOCK_WINDOW_SEC="${XRAY_IPLOCK_WINDOW_SEC:-120}"
+XRAY_IPLOCK_SAMPLE_WINDOW_SEC="${XRAY_IPLOCK_SAMPLE_WINDOW_SEC:-75}"
+XRAY_IPLOCK_MIN_HITS="${XRAY_IPLOCK_MIN_HITS:-}"
+XRAY_IPLOCK_ACTIVE_TAIL_SEC="${XRAY_IPLOCK_ACTIVE_TAIL_SEC:-120}"
+XRAY_IPLOCK_MIN_PERSISTENT_SAMPLES="${XRAY_IPLOCK_MIN_PERSISTENT_SAMPLES:-2}"
 XRAY_IPLOCK_CHECK_INTERVAL_SEC="${XRAY_IPLOCK_CHECK_INTERVAL_SEC:-300}"
 XRAY_IPLOCK_SCAN_GRACE_SEC="${XRAY_IPLOCK_SCAN_GRACE_SEC:-5}"
 XRAY_IPLOCK_WARN_TTL_SEC="${XRAY_IPLOCK_WARN_TTL_SEC:-900}"
@@ -67,6 +77,24 @@ if [[ -r "$XRAY_AUTOLOCK_DURATION_FILE" ]]; then
     fi
 fi
 LOCK_SEC=$((DURATION_MIN * 60))
+
+if [[ -z "$XRAY_AUTOLOCK_MODE" && -r "$XRAY_AUTOLOCK_MODE_FILE" ]]; then
+    raw_mode=$(tr -d '[:space:]' < "$XRAY_AUTOLOCK_MODE_FILE" 2>/dev/null || true)
+    if [[ "$raw_mode" == "balanced" || "$raw_mode" == "strict" ]]; then
+        XRAY_AUTOLOCK_MODE="$raw_mode"
+    fi
+fi
+if [[ "$XRAY_AUTOLOCK_MODE" != "balanced" && "$XRAY_AUTOLOCK_MODE" != "strict" ]]; then
+    XRAY_AUTOLOCK_MODE="balanced"
+fi
+
+if [[ -z "$XRAY_IPLOCK_MIN_HITS" || ! "$XRAY_IPLOCK_MIN_HITS" =~ ^[0-9]+$ ]]; then
+    if [[ "$XRAY_AUTOLOCK_MODE" == "balanced" ]]; then
+        XRAY_IPLOCK_MIN_HITS=2
+    else
+        XRAY_IPLOCK_MIN_HITS=1
+    fi
+fi
 
 format_ts() {
     date -d "@$1" '+%Y-%m-%d %H:%M:%S' 2>/dev/null || printf '%s' "$1"
@@ -176,7 +204,8 @@ for proto in vmess vless trojan; do
     mv "$tmp_iplock" "$iplock_file"
 done
 
-# Gate Phase 2 multi-login detection to run every 5 minutes (default 300s)
+# Gate full Phase 2 multi-login scan to every 5 minutes (default 300s).
+# On intermediate 1-minute ticks, run lightweight persistence sampling ONLY if warn-* has active entries.
 RUN_SCAN=1
 if [[ -r "$XRAY_IPLOCK_LASTSCAN_FILE" ]]; then
     last_scan=$(tr -dc '0-9' < "$XRAY_IPLOCK_LASTSCAN_FILE" 2>/dev/null || true)
@@ -189,20 +218,82 @@ if [[ -r "$XRAY_IPLOCK_LASTSCAN_FILE" ]]; then
     fi
 fi
 
-if (( RUN_SCAN == 1 )); then
+MODE_OP="scan"
+if (( RUN_SCAN == 0 )); then
+    HAS_WARNS=0
+    for proto in vmess vless trojan; do
+        if [[ -s "${XRAY_LIMIT_DIR}/warn-${proto}" ]]; then
+            HAS_WARNS=1
+            break
+        fi
+    done
+    if (( HAS_WARNS == 0 )); then
+        if (( NEED_RESTART == 1 )) && [[ "$XRAY_SKIP_RESTART" != "1" ]]; then
+            systemctl restart xray >/dev/null 2>&1 || true
+        fi
+        exit 0
+    fi
+    MODE_OP="sample"
+else
     printf '%s\n' "$NOW_EPOCH" > "$XRAY_IPLOCK_LASTSCAN_FILE"
+fi
 
-    # Phase 2: 2-Strike multi-login IP detection across all protocols
-    ACTIONS=$(python3 - "$XRAY_CONFIG" "$XRAY_LIMIT_DIR" "$XRAY_ACCESS_LOG" "$XRAY_IPLOCK_WINDOW_SEC" "$NOW_EPOCH" "$XRAY_IPLOCK_WARN_TTL_SEC" "$JUST_UNLOCKED_CSV" <<'PY'
+ACTIONS=$(python3 - \
+    "$MODE_OP" \
+    "$XRAY_CONFIG" \
+    "$XRAY_LIMIT_DIR" \
+    "$XRAY_ACCESS_LOG" \
+    "$XRAY_IPLOCK_WINDOW_SEC" \
+    "$XRAY_IPLOCK_SAMPLE_WINDOW_SEC" \
+    "$NOW_EPOCH" \
+    "$XRAY_IPLOCK_WARN_TTL_SEC" \
+    "$JUST_UNLOCKED_CSV" \
+    "$XRAY_AUTOLOCK_MODE" \
+    "$XRAY_IPLOCK_MIN_HITS" \
+    "$XRAY_IPLOCK_ACTIVE_TAIL_SEC" \
+    "$XRAY_IPLOCK_MIN_PERSISTENT_SAMPLES" \
+    "$XRAY_BINARY" \
+    "$XRAY_API_SERVER" \
+    "$XRAY_DISABLE_ONLINE_API" \
+    "$XRAY_ONLINE_TTL_SEC" <<'PY'
 import datetime
+import ipaddress
+import json
 import os
 import re
+import subprocess
 import sys
+import tempfile
 
-config_file, limit_dir, access_log, win_s, now_s, ttl_s, unlocked_csv = sys.argv[1:8]
+(
+    mode_op,
+    config_file,
+    limit_dir,
+    access_log,
+    win_s,
+    sample_win_s,
+    now_s,
+    ttl_s,
+    unlocked_csv,
+    detect_mode,
+    min_hits_s,
+    active_tail_s,
+    min_pers_s,
+    xray_bin,
+    api_server,
+    disable_api_s,
+    online_ttl_s,
+) = sys.argv[1:18]
+
 window = int(win_s) if win_s.isdigit() and int(win_s) > 0 else 120
+sample_window = int(sample_win_s) if sample_win_s.isdigit() and int(sample_win_s) > 0 else 75
 warn_ttl = int(ttl_s) if ttl_s.isdigit() and int(ttl_s) > 0 else 900
 now_ts = int(now_s) if now_s.isdigit() else int(datetime.datetime.now().timestamp())
+min_hits = int(min_hits_s) if min_hits_s.isdigit() and int(min_hits_s) >= 1 else (2 if detect_mode == "balanced" else 1)
+active_tail_sec = int(active_tail_s) if active_tail_s.isdigit() and int(active_tail_s) > 0 else 120
+min_persistent_samples = int(min_pers_s) if min_pers_s.isdigit() and int(min_pers_s) >= 1 else 2
+online_ttl = int(online_ttl_s) if online_ttl_s.isdigit() and int(online_ttl_s) > 0 else 90
+disable_online_api = disable_api_s == "1"
 global_cutoff = now_ts - window
 
 just_unlocked = set()
@@ -282,7 +373,238 @@ def resolve_ip_limit(proto, user, ip_map, limit_rows):
         return 2
     return 4
 
-candidates = {}  # user -> [(proto, uuid, exp, ip_limit, min_ts, valid_warn)]
+def load_warn_samples(proto):
+    path = os.path.join(limit_dir, f"warn-samples-{proto}.json")
+    if not os.path.isfile(path):
+        return {}
+    try:
+        with open(path, "r", errors="replace") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+def save_warn_samples(proto, data):
+    path = os.path.join(limit_dir, f"warn-samples-{proto}.json")
+    if not data:
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            pass
+        return
+    fd, tmp_path = tempfile.mkstemp(prefix=f"warn-samples-{proto}.", dir=limit_dir)
+    try:
+        with os.fdopen(fd, "w") as f:
+            json.dump(data, f, sort_keys=True)
+        os.replace(tmp_path, path)
+    except Exception:
+        try:
+            os.remove(tmp_path)
+        except OSError:
+            pass
+
+def norm_ip_info(addr):
+    addr = addr.strip()
+    if not addr:
+        return None
+    if addr.startswith("tcp:") or addr.startswith("udp:"):
+        addr = addr[4:]
+    if addr.startswith("["):
+        end = addr.find("]")
+        if end != -1:
+            addr = addr[1:end]
+    elif ":" in addr:
+        if addr.count(":") == 1:
+            addr = addr.rsplit(":", 1)[0]
+        else:
+            head, tail = addr.rsplit(":", 1)
+            if tail.isdigit() and "." in head:
+                addr = head
+    if addr.startswith("::ffff:"):
+        addr = addr[7:]
+    try:
+        ip_obj = ipaddress.ip_address(addr)
+    except ValueError:
+        return None
+    if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped is not None:
+        ip_obj = ip_obj.ipv4_mapped
+    if ip_obj.is_loopback or ip_obj.is_unspecified:
+        return None
+    if ip_obj.version == 4:
+        ip_str = str(ip_obj)
+        net24 = str(ipaddress.ip_network(f"{ip_str}/24", strict=False))
+        return (ip_str, 4, net24)
+    net64 = str(ipaddress.ip_network(f"{ip_obj}/64", strict=False))
+    return (net64, 6, net64)
+
+def merge_ip_record(bucket, ip_id, family, subnet, ts, hits=1, is_live=False):
+    rec = bucket.get(ip_id)
+    if rec is None:
+        bucket[ip_id] = {
+            "hits": hits,
+            "first_ts": ts,
+            "last_ts": ts,
+            "family": family,
+            "subnet": subnet,
+            "is_live": is_live,
+        }
+    else:
+        rec["hits"] += hits
+        if ts < rec["first_ts"]:
+            rec["first_ts"] = ts
+        if ts > rec["last_ts"]:
+            rec["last_ts"] = ts
+        if is_live:
+            rec["is_live"] = True
+
+def evaluate_identities(ip_dict, apply_min_hits=True):
+    filtered = {}
+    for ip_id, rec in ip_dict.items():
+        if apply_min_hits and detect_mode == "balanced" and min_hits > 1 and not rec.get("is_live", False):
+            if rec["hits"] < min_hits:
+                continue
+        filtered[ip_id] = dict(rec)
+
+    if not filtered:
+        return 0, [], {}
+
+    if detect_mode == "balanced":
+        # Collapse non-overlapping IPv4 rotations inside the same /24 CGNAT gateway
+        by_subnet24 = {}
+        final_map = {}
+        for ip_id, rec in filtered.items():
+            if rec["family"] == 4:
+                by_subnet24.setdefault(rec["subnet"], []).append((ip_id, rec))
+            else:
+                final_map[ip_id] = rec
+
+        for subnet, items in by_subnet24.items():
+            if len(items) == 1:
+                ip_id, rec = items[0]
+                final_map[ip_id] = rec
+                continue
+            events = []
+            for _, rec in items:
+                events.append((rec["first_ts"], 1))
+                events.append((rec["last_ts"] + 5, -1))
+            events.sort(key=lambda x: (x[0], x[1]))
+            cur = 0
+            max_conc = 0
+            for _, delta in events:
+                cur += delta
+                if cur > max_conc:
+                    max_conc = cur
+            if max_conc <= 1:
+                # Sequential CGNAT rotation within the same /24 -> treat as 1 device
+                items_sorted = sorted(items, key=lambda kv: (kv[1]["last_ts"], kv[0]))
+                rep_ip, rep_rec = items_sorted[-1]
+                merged = dict(rep_rec)
+                merged["first_ts"] = min(r["first_ts"] for _, r in items)
+                merged["hits"] = sum(r["hits"] for _, r in items)
+                final_map[rep_ip] = merged
+            else:
+                for ip_id, rec in items:
+                    final_map[ip_id] = rec
+    else:
+        final_map = filtered
+
+    v4_count = sum(1 for rec in final_map.values() if rec["family"] == 4)
+    v6_count = sum(1 for rec in final_map.values() if rec["family"] == 6)
+
+    if detect_mode == "balanced":
+        effective = max(v4_count, v6_count)
+    else:
+        effective = v4_count + v6_count
+
+    return effective, sorted(final_map.keys()), final_map
+
+def fetch_online_api(target_emails):
+    res = {}  # email -> ip_dict
+    if disable_online_api or not target_emails or not xray_bin:
+        return res
+    if not (os.path.isfile(xray_bin) and os.access(xray_bin, os.X_OK)):
+        return res
+    try:
+        proc = subprocess.run(
+            [xray_bin, "api", "statsonlineiplist", f"--server={api_server}", "-all"],
+            capture_output=True,
+            text=True,
+            timeout=3,
+        )
+    except Exception:
+        return res
+
+    if proc.returncode == 0 and proc.stdout.strip():
+        try:
+            payload = json.loads(proc.stdout)
+        except Exception:
+            return res
+        users_list = payload.get("users")
+        if not isinstance(users_list, list):
+            return res
+        for uobj in users_list:
+            if not isinstance(uobj, dict):
+                continue
+            email = uobj.get("email") or ""
+            if email not in target_emails:
+                continue
+            ips_arr = uobj.get("ips") or []
+            for entry in ips_arr:
+                if not isinstance(entry, dict):
+                    continue
+                raw_ip = entry.get("ip") or ""
+                last_seen = entry.get("lastSeen", entry.get("last_seen", now_ts))
+                try:
+                    last_seen = int(last_seen)
+                except (TypeError, ValueError):
+                    last_seen = now_ts
+                if last_seen > 0 and (now_ts - last_seen) > online_ttl:
+                    continue
+                info = norm_ip_info(raw_ip)
+                if info is None:
+                    continue
+                ip_id, fam, sub = info
+                ts_val = last_seen if last_seen > 0 else now_ts
+                merge_ip_record(res.setdefault(email, {}), ip_id, fam, sub, ts_val, hits=1, is_live=True)
+        return res
+
+    err_txt = (proc.stderr or "") + (proc.stdout or "")
+    # Xray v25.x without -all flag: query per-email only for small target sets (e.g. warned users)
+    if "-all" in err_txt and "not defined" in err_txt and len(target_emails) <= 25:
+        for email in sorted(target_emails):
+            try:
+                p2 = subprocess.run(
+                    [xray_bin, "api", "statsonlineiplist", f"--server={api_server}", "-email", email],
+                    capture_output=True,
+                    text=True,
+                    timeout=2,
+                )
+            except Exception:
+                continue
+            if p2.returncode != 0 or not p2.stdout.strip():
+                continue
+            try:
+                d2 = json.loads(p2.stdout)
+            except Exception:
+                continue
+            ips_map = d2.get("ips")
+            if isinstance(ips_map, dict):
+                for raw_ip, last_seen in ips_map.items():
+                    try:
+                        last_seen = int(last_seen)
+                    except (TypeError, ValueError):
+                        last_seen = now_ts
+                    if last_seen > 0 and (now_ts - last_seen) > online_ttl:
+                        continue
+                    info = norm_ip_info(raw_ip)
+                    if info is None:
+                        continue
+                    ip_id, fam, sub = info
+                    ts_val = last_seen if last_seen > 0 else now_ts
+                    merge_ip_record(res.setdefault(email, {}), ip_id, fam, sub, ts_val, hits=1, is_live=True)
+    return res
+
+candidates = {}  # user -> [(proto, uuid, exp, ip_limit, min_ts, valid_warn, warn_ts)]
 warn_maps = {}   # proto -> {user: warn_ts}
 clear_ops = []
 
@@ -322,29 +644,29 @@ for proto in ("vmess", "vless", "trojan"):
             continue
         warn_ts = warn_map.get(user, 0)
         valid_warn = warn_ts > 0 and 0 < (now_ts - warn_ts) <= warn_ttl
-        min_ts = max(global_cutoff, warn_ts + 1) if valid_warn else global_cutoff
-        candidates.setdefault(user, []).append((proto, uuid_val, exp, ip_limit, min_ts, valid_warn))
-
-def norm_ip(addr):
-    addr = addr.strip()
-    if addr.startswith("tcp:") or addr.startswith("udp:"):
-        addr = addr[4:]
-    if addr.startswith("["):
-        end = addr.find("]")
-        if end != -1:
-            addr = addr[1:end]
-    elif ":" in addr:
-        if addr.count(":") == 1:
-            addr = addr.rsplit(":", 1)[0]
+        if mode_op == "sample" and not valid_warn:
+            continue
+        if mode_op == "sample":
+            min_ts = max(now_ts - sample_window, warn_ts + 1)
         else:
-            head, tail = addr.rsplit(":", 1)
-            if tail.isdigit() and "." in head:
-                addr = head
-    if addr.startswith("::ffff:"):
-        addr = addr[7:]
-    return addr
+            min_ts = max(global_cutoff, warn_ts + 1) if valid_warn else global_cutoff
+        candidates.setdefault(user, []).append((proto, uuid_val, exp, ip_limit, min_ts, valid_warn, warn_ts))
 
-seen_ips = {}  # (proto, user) -> set(ip)
+warn_samples_by_proto = {p: load_warn_samples(p) for p in ("vmess", "vless", "trojan")}
+
+# Garbage-collect stale warn-samples entries whose warn_ts no longer matches warn-{proto}
+for proto in ("vmess", "vless", "trojan"):
+    wmap = warn_maps[proto]
+    ws = warn_samples_by_proto[proto]
+    stale = [u for u, st in ws.items() if u not in wmap or not isinstance(st, dict) or st.get("warn_ts") != wmap[u]]
+    for u in stale:
+        del ws[u]
+
+online_api_data = fetch_online_api(set(candidates.keys()))
+
+# Parse access.log for fallback (and for sample tail checks when OnlineMap has no entry)
+log_full_data = {}   # (proto, user) -> ip_dict
+log_tail_data = {}   # (proto, user) -> ip_dict (for warned users within sample_window)
 if candidates and os.path.isfile(access_log):
     line_re = re.compile(
         r"^(\d{4}/\d{2}/\d{2}\s+\d{2}:\d{2}:\d{2})\s+(?:from\s+)?(\S+)\s+accepted\s+.*\bemail:\s*(\S+)"
@@ -359,61 +681,197 @@ if candidates and os.path.isfile(access_log):
             ts_str, src, email = m.groups()
             if email not in candidates:
                 continue
-            ip = norm_ip(src)
-            if not ip or ip in ("127.0.0.1", "::1", "localhost"):
-                continue
             try:
                 ts = int(datetime.datetime.strptime(ts_str, "%Y/%m/%d %H:%M:%S").timestamp())
             except ValueError:
                 continue
             if ts > now_ts + 60:
                 continue
-            for proto, uuid_val, exp, ip_limit, min_ts, _ in candidates[email]:
+            info = norm_ip_info(src)
+            if info is None:
+                continue
+            ip_id, fam, sub = info
+            for proto, uuid_val, exp, ip_limit, min_ts, valid_warn, warn_ts in candidates[email]:
                 if ts >= min_ts:
-                    seen_ips.setdefault((proto, email), set()).add(ip)
+                    merge_ip_record(log_full_data.setdefault((proto, email), {}), ip_id, fam, sub, ts, hits=1, is_live=False)
+                if valid_warn and ts >= max(now_ts - sample_window, warn_ts + 1):
+                    merge_ip_record(log_tail_data.setdefault((proto, email), {}), ip_id, fam, sub, ts, hits=1, is_live=False)
+
+def get_user_ip_dict(proto, email, prefer_tail=False):
+    api_ips = online_api_data.get(email)
+    if api_ips:
+        return api_ips
+    if prefer_tail:
+        return log_tail_data.get((proto, email), {})
+    return log_full_data.get((proto, email), {})
+
+def update_sample_state(proto, email, warn_ts, ip_limit, tick_ips):
+    ws = warn_samples_by_proto[proto]
+    st = ws.get(email)
+    if not isinstance(st, dict) or st.get("warn_ts") != warn_ts:
+        st = {
+            "warn_ts": warn_ts,
+            "last_sample_ts": warn_ts,
+            "sample_ticks": 1,
+            "violation_ticks": 1,
+            "post_warn_consec": 0,
+            "post_warn_max_consec": 0,
+            "ips": {},
+        }
+        ws[email] = st
+
+    if now_ts - st.get("last_sample_ts", 0) < 30:
+        return st
+
+    # During sampling ticks, any IP observed in the 75s tick counts as active in this sample
+    eff_tick, _, collapsed_tick = evaluate_identities(tick_ips, apply_min_hits=False)
+
+    st["last_sample_ts"] = now_ts
+    st["sample_ticks"] = st.get("sample_ticks", 1) + 1
+    if eff_tick > ip_limit:
+        st["violation_ticks"] = st.get("violation_ticks", 1) + 1
+        st["post_warn_consec"] = st.get("post_warn_consec", 0) + 1
+        if st["post_warn_consec"] > st.get("post_warn_max_consec", 0):
+            st["post_warn_max_consec"] = st["post_warn_consec"]
+    else:
+        st["post_warn_consec"] = 0
+
+    ips_hist = st.setdefault("ips", {})
+    for ip_id, rec in collapsed_tick.items():
+        prev = ips_hist.get(ip_id)
+        if prev is None:
+            ips_hist[ip_id] = {
+                "first_seen": rec["first_ts"],
+                "last_seen": rec["last_ts"],
+                "ticks": 1,
+                "family": rec["family"],
+                "subnet": rec["subnet"],
+            }
+        else:
+            prev["ticks"] = prev.get("ticks", 0) + 1
+            if rec["first_ts"] < prev.get("first_seen", rec["first_ts"]):
+                prev["first_seen"] = rec["first_ts"]
+            if rec["last_ts"] > prev.get("last_seen", 0):
+                prev["last_seen"] = rec["last_ts"]
+            prev["family"] = rec["family"]
+            prev["subnet"] = rec["subnet"]
+    return st
+
+if mode_op == "sample":
+    for email, entries in sorted(candidates.items()):
+        for proto, uuid_val, exp, ip_limit, _, valid_warn, warn_ts in entries:
+            if not valid_warn:
+                continue
+            tick_ips = get_user_ip_dict(proto, email, prefer_tail=True)
+            update_sample_state(proto, email, warn_ts, ip_limit, tick_ips)
+    for proto in ("vmess", "vless", "trojan"):
+        save_warn_samples(proto, warn_samples_by_proto[proto])
+    sys.exit(0)
 
 for proto, w_user in clear_ops:
+    warn_samples_by_proto[proto].pop(w_user, None)
     print(f"CLEAR|{proto}|{w_user}")
 
 for email, entries in sorted(candidates.items()):
-    for proto, uuid_val, exp, ip_limit, _, valid_warn in entries:
-        ips = sorted(seen_ips.get((proto, email), set()))
-        if len(ips) > ip_limit:
-            kind = "LOCK" if valid_warn else "WARN"
-            print(f"{kind}|{proto}|{email}|{uuid_val}|{exp}|{len(ips)}|{ip_limit}|{','.join(ips)}")
-        elif email in warn_maps.get(proto, {}):
-            print(f"CLEAR|{proto}|{email}")
+    for proto, uuid_val, exp, ip_limit, _, valid_warn, warn_ts in entries:
+        full_ips = get_user_ip_dict(proto, email, prefer_tail=False)
+        eff_full, ips_full, collapsed_full = evaluate_identities(full_ips, apply_min_hits=True)
+
+        if not valid_warn:
+            if eff_full > ip_limit:
+                warn_samples_by_proto[proto][email] = {
+                    "warn_ts": now_ts,
+                    "last_sample_ts": now_ts,
+                    "sample_ticks": 1,
+                    "violation_ticks": 1,
+                    "post_warn_consec": 0,
+                    "post_warn_max_consec": 0,
+                    "ips": {
+                        ip_id: {
+                            "first_seen": rec["first_ts"],
+                            "last_seen": rec["last_ts"],
+                            "ticks": 1,
+                            "family": rec["family"],
+                            "subnet": rec["subnet"],
+                        }
+                        for ip_id, rec in collapsed_full.items()
+                    },
+                }
+                print(f"WARN|{proto}|{email}|{uuid_val}|{exp}|{eff_full}|{ip_limit}|{','.join(ips_full)}")
+            elif email in warn_maps.get(proto, {}):
+                warn_samples_by_proto[proto].pop(email, None)
+                print(f"CLEAR|{proto}|{email}")
+            continue
+
+        # valid_warn == True: evaluate whether violation persisted
+        tail_ips = get_user_ip_dict(proto, email, prefer_tail=True)
+        st = update_sample_state(proto, email, warn_ts, ip_limit, tail_ips)
+        sample_ticks = st.get("sample_ticks", 1)
+
+        if detect_mode == "balanced" and sample_ticks >= 3:
+            # Multi-sample persistence evaluation
+            pers_input = {}
+            for ip_id, info in st.get("ips", {}).items():
+                if info.get("last_seen", 0) >= (now_ts - active_tail_sec) and info.get("ticks", 0) >= min_persistent_samples:
+                    pers_input[ip_id] = {
+                        "hits": info.get("ticks", 0),
+                        "first_ts": info.get("first_seen", now_ts),
+                        "last_ts": info.get("last_seen", now_ts),
+                        "family": info.get("family", 4),
+                        "subnet": info.get("subnet", ""),
+                        "is_live": True,
+                    }
+            eff_pers, ips_pers, _ = evaluate_identities(pers_input, apply_min_hits=False)
+            sustained = (st.get("post_warn_max_consec", 0) >= 2) or (
+                st.get("violation_ticks", 0) >= (sample_ticks + 1) // 2
+            )
+            if eff_pers > ip_limit and sustained:
+                warn_samples_by_proto[proto].pop(email, None)
+                print(f"LOCK|{proto}|{email}|{uuid_val}|{exp}|{eff_pers}|{ip_limit}|{','.join(ips_pers)}")
+            else:
+                warn_samples_by_proto[proto].pop(email, None)
+                print(f"CLEAR|{proto}|{email}")
+        else:
+            # Strict mode or direct 5m-only checks without intermediate minute ticks
+            if eff_full > ip_limit:
+                warn_samples_by_proto[proto].pop(email, None)
+                print(f"LOCK|{proto}|{email}|{uuid_val}|{exp}|{eff_full}|{ip_limit}|{','.join(ips_full)}")
+            else:
+                warn_samples_by_proto[proto].pop(email, None)
+                print(f"CLEAR|{proto}|{email}")
+
+for proto in ("vmess", "vless", "trojan"):
+    save_warn_samples(proto, warn_samples_by_proto[proto])
 PY
 )
 
-    if [[ -n "$ACTIONS" ]]; then
-        while IFS='|' read -r action proto user uuid exp ip_count ip_limit ips_csv; do
-            [[ -n "$action" && -n "$proto" && -n "$user" ]] || continue
-            warn_file="${XRAY_LIMIT_DIR}/warn-${proto}"
-            iplock_file="${XRAY_LIMIT_DIR}/iplock-${proto}"
-            case "$action" in
-                CLEAR)
-                    sed -i "/^${user} /d" "$warn_file"
-                    ;;
-                WARN)
-                    sed -i "/^${user} /d" "$warn_file"
-                    echo "$user $NOW_EPOCH $ip_count $ips_csv" >> "$warn_file"
-                    echo "${NOW_FMT} ${proto} ${user} warning 1/2 (ip ${ip_count}/${ip_limit}: ${ips_csv})" >> "$XRAY_IPLOCK_LOG"
-                    ;;
-                LOCK)
-                    remove_user_config "$proto" "$user"
-                    sed -i "/^${user} /d" "$warn_file" "$iplock_file"
-                    unlock_epoch=$((NOW_EPOCH + LOCK_SEC))
-                    echo "$user $uuid $exp $unlock_epoch" >> "$iplock_file"
-                    echo "${NOW_FMT} ${proto} ${user} locked ${DURATION_MIN}m (ip ${ip_count}/${ip_limit}: ${ips_csv})" >> "$XRAY_IPLOCK_LOG"
-                    if declare -F send_account_status_notif >/dev/null 2>&1; then
-                        send_account_status_notif "$proto" "$user" "locked" "multi_ip" "{\"ip_count\":${ip_count},\"ip_limit\":${ip_limit},\"duration_min\":${DURATION_MIN},\"ips\":\"${ips_csv}\"}"
-                    fi
-                    NEED_RESTART=1
-                    ;;
-            esac
-        done <<< "$ACTIONS"
-    fi
+if [[ -n "$ACTIONS" ]]; then
+    while IFS='|' read -r action proto user uuid exp ip_count ip_limit ips_csv; do
+        [[ -n "$action" && -n "$proto" && -n "$user" ]] || continue
+        warn_file="${XRAY_LIMIT_DIR}/warn-${proto}"
+        iplock_file="${XRAY_LIMIT_DIR}/iplock-${proto}"
+        case "$action" in
+            CLEAR)
+                sed -i "/^${user} /d" "$warn_file"
+                ;;
+            WARN)
+                sed -i "/^${user} /d" "$warn_file"
+                echo "$user $NOW_EPOCH $ip_count $ips_csv" >> "$warn_file"
+                echo "${NOW_FMT} ${proto} ${user} warning 1/2 (ip ${ip_count}/${ip_limit}: ${ips_csv})" >> "$XRAY_IPLOCK_LOG"
+                ;;
+            LOCK)
+                remove_user_config "$proto" "$user"
+                sed -i "/^${user} /d" "$warn_file" "$iplock_file"
+                unlock_epoch=$((NOW_EPOCH + LOCK_SEC))
+                echo "$user $uuid $exp $unlock_epoch" >> "$iplock_file"
+                echo "${NOW_FMT} ${proto} ${user} locked ${DURATION_MIN}m (ip ${ip_count}/${ip_limit}: ${ips_csv})" >> "$XRAY_IPLOCK_LOG"
+                if declare -F send_account_status_notif >/dev/null 2>&1; then
+                    send_account_status_notif "$proto" "$user" "locked" "multi_ip" "{\"ip_count\":${ip_count},\"ip_limit\":${ip_limit},\"duration_min\":${DURATION_MIN},\"ips\":\"${ips_csv}\"}"
+                fi
+                NEED_RESTART=1
+                ;;
+        esac
+    done <<< "$ACTIONS"
 fi
 
 if (( NEED_RESTART == 1 )) && [[ "$XRAY_SKIP_RESTART" != "1" ]]; then

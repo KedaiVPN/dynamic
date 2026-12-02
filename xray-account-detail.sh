@@ -438,9 +438,11 @@ xray_autolock_menu() {
     clear && printf '\033[3J'
     local BIRed='\033[1;91m' BIGreen='\033[1;92m' BIYellow='\033[1;93m' BIWhite='\033[1;97m' NC='\033[0m'
     local dur_file="/etc/xray/autolock-duration.conf"
+    local mode_file="/etc/xray/autolock-mode.conf"
     local disabled_file="/etc/xray/autolock-disabled"
     local cron_file="/etc/cron.d/xray-iplock"
     local cur_dur="5"
+    local cur_mode="balanced"
     local sts="${BIRed}[OFF]${NC}"
 
     if [[ -r "$dur_file" ]]; then
@@ -450,9 +452,19 @@ xray_autolock_menu() {
             cur_dur="$raw_dur"
         fi
     fi
+    if [[ -r "$mode_file" ]]; then
+        local raw_mode
+        raw_mode=$(tr -d '[:space:]' < "$mode_file" 2>/dev/null || true)
+        if [[ "$raw_mode" == "balanced" || "$raw_mode" == "strict" ]]; then
+            cur_mode="$raw_mode"
+        fi
+    fi
+
+    local mode_label="Balanced"
+    [[ "$cur_mode" == "strict" ]] && mode_label="Strict"
 
     if [[ ! -f "$disabled_file" ]] && grep -q '/usr/bin/xray-iplock' "$cron_file" 2>/dev/null; then
-        sts="${BIGreen}[ON - ${cur_dur} Minutes]${NC}"
+        sts="${BIGreen}[ON - ${cur_dur} Minutes | ${mode_label}]${NC}"
     fi
 
     _xray_ui_box_header "AUTOLOCK XRAY IP"
@@ -462,10 +474,12 @@ xray_autolock_menu() {
     echo -e "${BIRed} ║   ${BIRed}[${BIWhite}02${BIRed}]${BIWhite} AutoLock 10 Minutes                              ${BIRed}║${NC}"
     echo -e "${BIRed} ║   ${BIRed}[${BIWhite}03${BIRed}]${BIWhite} AutoLock 15 Minutes                              ${BIRed}║${NC}"
     echo -e "${BIRed} ║   ${BIRed}[${BIWhite}04${BIRed}]${BIWhite} Turn Off AutoLock MultiLogin                     ${BIRed}║${NC}"
+    printf '%b ║   %b[%b05%b]%b Detection Mode: %b%-8s%b (Balanced/Strict)     %b║%b\n' \
+        "$BIRed" "$BIRed" "$BIWhite" "$BIRed" "$BIWhite" "$BIYellow" "$mode_label" "$BIWhite" "$BIRed" "$NC"
     echo -e "${BIRed} ║   ${BIRed}[${BIWhite} x${BIRed}]${BIWhite} Back to Menu                                     ${BIRed}║${NC}"
     _xray_ui_box_footer
     echo ""
-    read -rp " Select From Options [1-4 or x] : " opt_al
+    read -rp " Select From Options [1-5 or x] : " opt_al
     echo ""
     case "$opt_al" in
         1|01|2|02|3|03)
@@ -473,11 +487,15 @@ xray_autolock_menu() {
             [[ "$opt_al" == "2" || "$opt_al" == "02" ]] && mins=10
             [[ "$opt_al" == "3" || "$opt_al" == "03" ]] && mins=15
             mkdir -p /etc/xray /etc/xray/limit
-            rm -f "$disabled_file" /run/xray-iplock.lastscan
+            rm -f "$disabled_file" /run/xray-iplock.lastscan \
+                /etc/xray/limit/warn-samples-vmess.json \
+                /etc/xray/limit/warn-samples-vless.json \
+                /etc/xray/limit/warn-samples-trojan.json
             : > /etc/xray/limit/warn-vmess
             : > /etc/xray/limit/warn-vless
             : > /etc/xray/limit/warn-trojan
             echo "$mins" > "$dur_file"
+            [[ -f "$mode_file" ]] || echo "balanced" > "$mode_file"
             cat > "$cron_file" <<'EOF'
 # Xray AutoLock
 * * * * * root /usr/bin/xray-iplock
@@ -486,12 +504,15 @@ EOF
             service cron reload >/dev/null 2>&1 || true
             service cron restart >/dev/null 2>&1 || true
             _xray_ui_divider
-            echo -e " ${BIGreen}Xray AutoLock : ${BIWhite}${mins} Minutes ${BIYellow}(Check: 5m)${NC}"
+            echo -e " ${BIGreen}Xray AutoLock : ${BIWhite}${mins} Minutes ${BIYellow}(Check: 5m | ${mode_label})${NC}"
             _xray_ui_divider
             ;;
         4|04)
             mkdir -p /etc/xray /etc/xray/limit
-            rm -f "$cron_file" /run/xray-iplock.lastscan
+            rm -f "$cron_file" /run/xray-iplock.lastscan \
+                /etc/xray/limit/warn-samples-vmess.json \
+                /etc/xray/limit/warn-samples-vless.json \
+                /etc/xray/limit/warn-samples-trojan.json
             : > /etc/xray/limit/warn-vmess
             : > /etc/xray/limit/warn-vless
             : > /etc/xray/limit/warn-trojan
@@ -500,6 +521,25 @@ EOF
             service cron restart >/dev/null 2>&1 || true
             _xray_ui_divider
             echo -e " ${BIRed}Xray AutoLock MultiLogin Turned Off${NC}"
+            _xray_ui_divider
+            ;;
+        5|05)
+            mkdir -p /etc/xray /etc/xray/limit
+            local new_mode="strict"
+            local new_label="Strict"
+            if [[ "$cur_mode" == "strict" ]]; then
+                new_mode="balanced"
+                new_label="Balanced"
+            fi
+            echo "$new_mode" > "$mode_file"
+            rm -f /etc/xray/limit/warn-samples-vmess.json \
+                /etc/xray/limit/warn-samples-vless.json \
+                /etc/xray/limit/warn-samples-trojan.json
+            : > /etc/xray/limit/warn-vmess
+            : > /etc/xray/limit/warn-vless
+            : > /etc/xray/limit/warn-trojan
+            _xray_ui_divider
+            echo -e " ${BIGreen}Detection Mode : ${BIWhite}${new_label}${NC}"
             _xray_ui_divider
             ;;
         x|X)

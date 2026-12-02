@@ -43,6 +43,9 @@ touch /etc/xray/limit/lastunlock-vmess /etc/xray/limit/lastunlock-vless /etc/xra
 if [ ! -f /etc/xray/autolock-duration.conf ] || ! grep -qE '^[0-9]+$' /etc/xray/autolock-duration.conf; then
     echo "5" > /etc/xray/autolock-duration.conf
 fi
+if [ ! -f /etc/xray/autolock-mode.conf ] || ! grep -qE '^(balanced|strict)$' /etc/xray/autolock-mode.conf; then
+    echo "balanced" > /etc/xray/autolock-mode.conf
+fi
 if [ ! -f /etc/xray/autolock-disabled ] && [ ! -f /etc/cron.d/xray-iplock ]; then
     cat > /etc/cron.d/xray-iplock <<-END
 SHELL=/bin/sh
@@ -707,6 +710,13 @@ geo $is_cf_edge {
     104.24.0.0/14 1;
     172.64.0.0/13 1;
     131.0.72.0/22 1;
+    2400:cb00::/32 1;
+    2606:4700::/32 1;
+    2803:f800::/32 1;
+    2405:b500::/32 1;
+    2405:8100::/32 1;
+    2a06:98c0::/29 1;
+    2c0f:f248::/32 1;
 }
 
 map $is_cf_edge $cf_connecting_ip_trusted {
@@ -883,6 +893,21 @@ server {
 EOF
 if [ -x /usr/bin/custom-path ] && [ -s /etc/xray/custom-path-aliases.conf ]; then
     /usr/bin/custom-path --sync >/dev/null 2>&1 || true
+fi
+# Ensure Xray config enables statsUserOnline in policy.levels.0 (preserve # markers intact)
+if [ -f /etc/xray/config.json ] && ! grep -q '"statsUserOnline"' /etc/xray/config.json 2>/dev/null; then
+    python3 - <<'PY' /etc/xray/config.json 2>/dev/null || true
+import sys
+path = sys.argv[1]
+with open(path, 'r', errors='replace') as f:
+    txt = f.read()
+needle = '"statsUserDownlink": true,'
+if needle in txt and '"statsUserOnline"' not in txt:
+    txt = txt.replace(needle, '"statsUserOnline": true,\n        ' + needle, 1)
+    with open(path, 'w') as f:
+        f.write(txt)
+PY
+    systemctl restart xray >/dev/null 2>&1 || true
 fi
 systemctl restart nginx >/dev/null 2>&1
 systemctl restart haproxy >/dev/null 2>&1

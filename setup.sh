@@ -657,6 +657,9 @@ touch /etc/xray/limit/lastunlock-vmess /etc/xray/limit/lastunlock-vless /etc/xra
 if [ ! -f /etc/xray/autolock-duration.conf ]; then
     echo "5" > /etc/xray/autolock-duration.conf
 fi
+if [ ! -f /etc/xray/autolock-mode.conf ]; then
+    echo "balanced" > /etc/xray/autolock-mode.conf
+fi
 if [ ! -f /etc/xray/autolock-disabled ] && [ ! -f /etc/cron.d/xray-iplock ]; then
 cat > /etc/cron.d/xray-iplock <<-END
 SHELL=/bin/sh

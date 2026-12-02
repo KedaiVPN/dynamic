@@ -18,7 +18,9 @@ IPLOCK_LOG="$TMP/log-xray-iplock.txt"
 RUN_LOCK="$TMP/xray-iplock.lock"
 LASTSCAN="$TMP/xray-iplock.lastscan"
 
+MODE_FILE="$TMP/autolock-mode.conf"
 printf '5\n' > "$DUR_FILE"
+printf 'strict\n' > "$MODE_FILE"
 
 cat > "$CFG" <<'EOF'
 {
@@ -134,10 +136,13 @@ run_iplock() {
     XRAY_ACCESS_LOG="$LOG" \
     XRAY_EXP_DB="$EXP_DB" \
     XRAY_AUTOLOCK_DURATION_FILE="$DUR_FILE" \
+    XRAY_AUTOLOCK_MODE_FILE="$MODE_FILE" \
     XRAY_AUTOLOCK_DISABLED_FILE="$DIS_FILE" \
     XRAY_IPLOCK_LOG="$IPLOCK_LOG" \
     XRAY_IPLOCK_RUN_LOCK="$RUN_LOCK" \
     XRAY_IPLOCK_LASTSCAN_FILE="$LASTSCAN" \
+    XRAY_DISABLE_ONLINE_API="${TEST_DISABLE_ONLINE_API:-1}" \
+    XRAY_BINARY="${TEST_XRAY_BIN:-/nonexistent/xray}" \
     XRAY_SKIP_RESTART="1" \
     XRAY_NOW_EPOCH="$1" \
     bash "$SCRIPT"
@@ -300,15 +305,250 @@ if grep -q '"email": "u_one"' "$CFG"; then
     echo "FAIL: disabled autolock should exit early" >&2
     exit 1
 fi
+rm -f "$DIS_FILE"
+
+# ==============================================================================
+# Balanced mode (default) accuracy & anti-false-positive tests
+# ==============================================================================
+TMP2=$(mktemp -d)
+trap 'rm -rf "$TMP" "$TMP2"' EXIT
+mkdir -p "$TMP2/limit"
+CFG2="$TMP2/config.json"
+LOG2="$TMP2/access.log"
+EXP_DB2="$TMP2/expired-users.db"
+DUR_FILE2="$TMP2/autolock-duration.conf"
+MODE_FILE2="$TMP2/autolock-mode.conf"
+DIS_FILE2="$TMP2/autolock-disabled"
+IPLOCK_LOG2="$TMP2/log-xray-iplock.txt"
+RUN_LOCK2="$TMP2/xray-iplock.lock"
+LASTSCAN2="$TMP2/xray-iplock.lastscan"
+printf '5\n' > "$DUR_FILE2"
+# Leave MODE_FILE2 absent initially to verify default mode is "balanced"
+
+cat > "$CFG2" <<'EOF'
+{
+  "inbounds": [
+    {
+      "port": 10001,
+      "protocol": "vless",
+      "settings": {
+        "clients": [
+          {
+            "id": "base"
+#vless
+#vls u_probe 2030-01-01
+},{"id": "a1111111-1111-1111-1111-111111111111","email": "u_probe"
+#vls u_ipv6 2030-01-01
+},{"id": "a2222222-2222-2222-2222-222222222222","email": "u_ipv6"
+#vls u_dual 2030-01-01
+},{"id": "a3333333-3333-3333-3333-333333333333","email": "u_dual"
+#vls u_cgnat 2030-01-01
+},{"id": "a4444444-4444-4444-4444-444444444444","email": "u_cgnat"
+#vls u_handover 2030-01-01
+},{"id": "a5555555-5555-5555-5555-555555555555","email": "u_handover"
+#vls u_share 2030-01-01
+},{"id": "a6666666-6666-6666-6666-666666666666","email": "u_share"
+#vls u_api 2030-01-01
+},{"id": "a7777777-7777-7777-7777-777777777777","email": "u_api"
+          }
+        ]
+      }
+    },
+    {
+      "port": 10005,
+      "protocol": "vless",
+      "settings": {
+        "clients": [
+          {
+            "id": "base"
+#vlessgrpc
+#vlsg u_probe 2030-01-01
+},{"id": "a1111111-1111-1111-1111-111111111111","email": "u_probe"
+#vlsg u_ipv6 2030-01-01
+},{"id": "a2222222-2222-2222-2222-222222222222","email": "u_ipv6"
+#vlsg u_dual 2030-01-01
+},{"id": "a3333333-3333-3333-3333-333333333333","email": "u_dual"
+#vlsg u_cgnat 2030-01-01
+},{"id": "a4444444-4444-4444-4444-444444444444","email": "u_cgnat"
+#vlsg u_handover 2030-01-01
+},{"id": "a5555555-5555-5555-5555-555555555555","email": "u_handover"
+#vlsg u_share 2030-01-01
+},{"id": "a6666666-6666-6666-6666-666666666666","email": "u_share"
+#vlsg u_api 2030-01-01
+},{"id": "a7777777-7777-7777-7777-777777777777","email": "u_api"
+          }
+        ]
+      }
+    }
+  ]
+}
+EOF
+
+cat > "$TMP2/limit/vless" <<'EOF'
+u_probe a1111111-1111-1111-1111-111111111111 2030-01-01 200 1
+u_ipv6 a2222222-2222-2222-2222-222222222222 2030-01-01 200 1
+u_dual a3333333-3333-3333-3333-333333333333 2030-01-01 200 1
+u_cgnat a4444444-4444-4444-4444-444444444444 2030-01-01 200 1
+u_handover a5555555-5555-5555-5555-555555555555 2030-01-01 200 1
+u_share a6666666-6666-6666-6666-666666666666 2030-01-01 200 1
+u_api a7777777-7777-7777-7777-777777777777 2030-01-01 200 1
+EOF
+
+: > "$EXP_DB2"
+
+run_balanced() {
+    XRAY_CONFIG="$CFG2" \
+    XRAY_LIMIT_DIR="$TMP2/limit" \
+    XRAY_ACCESS_LOG="$LOG2" \
+    XRAY_EXP_DB="$EXP_DB2" \
+    XRAY_AUTOLOCK_DURATION_FILE="$DUR_FILE2" \
+    XRAY_AUTOLOCK_MODE_FILE="$MODE_FILE2" \
+    XRAY_AUTOLOCK_DISABLED_FILE="$DIS_FILE2" \
+    XRAY_IPLOCK_LOG="$IPLOCK_LOG2" \
+    XRAY_IPLOCK_RUN_LOCK="$RUN_LOCK2" \
+    XRAY_IPLOCK_LASTSCAN_FILE="$LASTSCAN2" \
+    XRAY_DISABLE_ONLINE_API="${B_DISABLE_API:-1}" \
+    XRAY_BINARY="${B_XRAY_BIN:-/nonexistent/xray}" \
+    XRAY_SKIP_RESTART="1" \
+    XRAY_NOW_EPOCH="$1" \
+    bash "$SCRIPT"
+}
+
+B0=$(date -d "2026-12-01 10:00:00" +%s)
+fmt_ts() { date -d "@$1" '+%Y/%m/%d %H:%M:%S'; }
+
+cat > "$LOG2" <<EOF
+$(fmt_ts $((B0 - 40))) from 198.51.100.10:0 accepted tcp:1.1.1.1:443 email: u_probe
+$(fmt_ts $((B0 - 30))) from 203.0.113.10:0 accepted tcp:1.1.1.1:443 email: u_probe
+$(fmt_ts $((B0 - 50))) from [2404:8000:1027:1::10]:1234 accepted tcp:1.1.1.1:443 email: u_ipv6
+$(fmt_ts $((B0 - 45))) from [2404:8000:1027:1::10]:1235 accepted tcp:8.8.8.8:443 email: u_ipv6
+$(fmt_ts $((B0 - 30))) from [2404:8000:1027:1::abcd]:2234 accepted tcp:1.1.1.1:443 email: u_ipv6
+$(fmt_ts $((B0 - 25))) from [2404:8000:1027:1::abcd]:2235 accepted tcp:8.8.8.8:443 email: u_ipv6
+$(fmt_ts $((B0 - 15))) from [2404:8000:1027:1::ef01]:3234 accepted tcp:1.1.1.1:443 email: u_ipv6
+$(fmt_ts $((B0 - 10))) from [2404:8000:1027:1::ef01]:3235 accepted tcp:8.8.8.8:443 email: u_ipv6
+$(fmt_ts $((B0 - 40))) from 114.10.20.30:0 accepted tcp:1.1.1.1:443 email: u_dual
+$(fmt_ts $((B0 - 35))) from 114.10.20.30:0 accepted tcp:8.8.8.8:443 email: u_dual
+$(fmt_ts $((B0 - 30))) from [2404:8000:1027:2::1]:0 accepted tcp:1.1.1.1:443 email: u_dual
+$(fmt_ts $((B0 - 25))) from [2404:8000:1027:2::2]:0 accepted tcp:8.8.8.8:443 email: u_dual
+$(fmt_ts $((B0 - 80))) from 114.122.10.15:0 accepted tcp:1.1.1.1:443 email: u_cgnat
+$(fmt_ts $((B0 - 70))) from 114.122.10.15:0 accepted tcp:8.8.8.8:443 email: u_cgnat
+$(fmt_ts $((B0 - 30))) from 114.122.10.89:0 accepted tcp:1.1.1.1:443 email: u_cgnat
+$(fmt_ts $((B0 - 20))) from 114.122.10.89:0 accepted tcp:8.8.8.8:443 email: u_cgnat
+$(fmt_ts $((B0 - 50))) from 202.50.1.1:0 accepted tcp:1.1.1.1:443 email: u_handover
+$(fmt_ts $((B0 - 45))) from 202.50.1.1:0 accepted tcp:8.8.8.8:443 email: u_handover
+$(fmt_ts $((B0 - 20))) from 182.1.2.1:0 accepted tcp:1.1.1.1:443 email: u_handover
+$(fmt_ts $((B0 - 15))) from 182.1.2.1:0 accepted tcp:8.8.8.8:443 email: u_handover
+$(fmt_ts $((B0 - 40))) from 202.50.2.1:0 accepted tcp:1.1.1.1:443 email: u_share
+$(fmt_ts $((B0 - 35))) from 202.50.2.1:0 accepted tcp:8.8.8.8:443 email: u_share
+$(fmt_ts $((B0 - 20))) from 182.1.3.1:0 accepted tcp:1.1.1.1:443 email: u_share
+$(fmt_ts $((B0 - 15))) from 182.1.3.1:0 accepted tcp:8.8.8.8:443 email: u_share
+EOF
+
+# B0 scan: u_probe, u_ipv6, u_dual, u_cgnat must NOT trigger WARN; u_handover & u_share trigger WARN
+run_balanced "$B0"
+for clean_u in u_probe u_ipv6 u_dual u_cgnat; do
+    if grep -q "^${clean_u} " "$TMP2/limit/warn-vless"; then
+        echo "FAIL: ${clean_u} should not trigger WARN in balanced mode" >&2
+        cat "$TMP2/limit/warn-vless" >&2
+        exit 1
+    fi
+done
+grep -q "^u_handover " "$TMP2/limit/warn-vless" || { echo "FAIL: u_handover should WARN at B0"; exit 1; }
+grep -q "^u_share " "$TMP2/limit/warn-vless" || { echo "FAIL: u_share should WARN at B0"; exit 1; }
+
+# Intermediate 1-minute samples (+60, +120, +180, +240):
+# - u_handover stays ONLY on 4G (182.1.2.1), then switches back once to Wi-Fi at +270
+# - u_share keeps BOTH 202.50.2.1 and 182.1.3.1 active concurrently
+for off in 60 120 180 240; do
+    t_cur=$((B0 + off))
+    cat >> "$LOG2" <<EOF
+$(fmt_ts $((t_cur - 20))) from 182.1.2.1:0 accepted tcp:1.1.1.1:443 email: u_handover
+$(fmt_ts $((t_cur - 20))) from 202.50.2.1:0 accepted tcp:1.1.1.1:443 email: u_share
+$(fmt_ts $((t_cur - 15))) from 182.1.3.1:0 accepted tcp:8.8.8.8:443 email: u_share
+EOF
+    run_balanced "$t_cur"
+done
+
+# At +270 u_handover switches back once to Wi-Fi; at +300 u_share still has both active
+cat >> "$LOG2" <<EOF
+$(fmt_ts $((B0 + 270))) from 202.50.1.1:0 accepted tcp:1.1.1.1:443 email: u_handover
+$(fmt_ts $((B0 + 275))) from 202.50.1.1:0 accepted tcp:8.8.8.8:443 email: u_handover
+$(fmt_ts $((B0 + 280))) from 202.50.2.1:0 accepted tcp:1.1.1.1:443 email: u_share
+$(fmt_ts $((B0 + 285))) from 202.50.2.1:0 accepted tcp:8.8.8.8:443 email: u_share
+$(fmt_ts $((B0 + 285))) from 182.1.3.1:0 accepted tcp:1.1.1.1:443 email: u_share
+$(fmt_ts $((B0 + 290))) from 182.1.3.1:0 accepted tcp:8.8.8.8:443 email: u_share
+EOF
+
+run_balanced "$((B0 + 300))"
+
+# u_handover MUST NOT be locked and its WARN must be cleared
+if ! grep -q '"email": "u_handover"' "$CFG2"; then
+    echo "FAIL: u_handover must not be false-locked on network switch" >&2
+    exit 1
+fi
+if grep -q '^u_handover ' "$TMP2/limit/warn-vless"; then
+    echo "FAIL: u_handover warn should be cleared" >&2
+    exit 1
+fi
+
+# u_share MUST be locked because both devices persisted concurrently
+if grep -q '"email": "u_share"' "$CFG2"; then
+    echo "FAIL: u_share should be locked after persistent multi-device activity" >&2
+    exit 1
+fi
+grep -q '^u_share ' "$TMP2/limit/iplock-vless" || { echo "FAIL: u_share missing from iplock-vless"; exit 1; }
+
+# Mock statsonlineiplist API test (live OnlineMap source without access.log hits)
+MOCK_XRAY="$TMP2/xray-mock"
+cat > "$MOCK_XRAY" <<'MOCK'
+#!/usr/bin/env python3
+import os, sys, json
+if sys.argv[1:3] == ["api", "statsonlineiplist"]:
+    now_ts = int(os.environ.get("MOCK_NOW", "0"))
+    print(json.dumps({
+        "users": [
+            {
+                "email": "u_api",
+                "ips": [
+                    {"ip": "202.10.1.1", "lastSeen": now_ts - 5},
+                    {"ip": "182.20.2.2", "lastSeen": now_ts - 5},
+                ]
+            }
+        ]
+    }))
+    sys.exit(0)
+sys.exit(1)
+MOCK
+chmod +x "$MOCK_XRAY"
+
+B_API=$((B0 + 600))
+B_DISABLE_API=0 B_XRAY_BIN="$MOCK_XRAY" MOCK_NOW="$B_API" run_balanced "$B_API"
+grep -q '^u_api ' "$TMP2/limit/warn-vless" || { echo "FAIL: u_api should WARN via statsonlineiplist"; exit 1; }
+for off in 60 120 180 240 300; do
+    t_cur=$((B_API + off))
+    B_DISABLE_API=0 B_XRAY_BIN="$MOCK_XRAY" MOCK_NOW="$t_cur" run_balanced "$t_cur"
+done
+if grep -q '"email": "u_api"' "$CFG2"; then
+    echo "FAIL: u_api should LOCK via persistent statsonlineiplist multi-IP" >&2
+    exit 1
+fi
+grep -q '^u_api ' "$TMP2/limit/iplock-vless" || { echo "FAIL: u_api missing from iplock-vless"; exit 1; }
 
 # Wiring assertions
 grep -Fq 'update_local_script "xray-iplock.sh" "/usr/bin/xray-iplock"' "$ROOT/update.sh"
 grep -Fq '/etc/cron.d/xray-iplock' "$ROOT/update.sh"
 grep -Fq 'echo "5" > /etc/xray/autolock-duration.conf' "$ROOT/update.sh"
+grep -Fq 'echo "balanced" > /etc/xray/autolock-mode.conf' "$ROOT/update.sh"
+grep -Fq 'statsUserOnline' "$ROOT/update.sh"
+grep -Fq '"statsUserOnline": true' "$ROOT/ins-xray.sh"
+grep -Fq '2400:cb00::/32 1;' "$ROOT/ins-xray.sh"
+grep -Fq '2400:cb00::/32 1;' "$ROOT/update.sh"
 grep -Fq 'download_or_copy "xray-iplock.sh" "/usr/bin/xray-iplock"' "$ROOT/setup.sh"
 grep -Fq '/etc/cron.d/xray-iplock' "$ROOT/setup.sh"
+grep -Fq 'echo "balanced" > /etc/xray/autolock-mode.conf' "$ROOT/setup.sh"
+grep -Fq 'autolock-mode.conf' "$ROOT/xray-account-detail.sh"
 for m in menu-vmess.sh menu-vless.sh menu-trojan.sh; do
     grep -Fq 'xray_autolock_menu' "$ROOT/$m"
 done
 
-echo 'PASS: xray-iplock 5m 2-strike (warn -> lock), IP logging, 3-layer IP limit, minute auto-unlock, and re-lock'
+echo 'PASS: xray-iplock balanced multi-sample persistence, IPv6/dual-stack/CGNAT grace, OnlineMap API, and strict 2-strike'
