@@ -18,7 +18,7 @@ XRAY_IPLOCK_LOG="${XRAY_IPLOCK_LOG:-/root/log-xray-iplock.txt}"
 XRAY_BINARY="${XRAY_BINARY:-/usr/local/bin/xray}"
 XRAY_API_SERVER="${XRAY_API_SERVER:-127.0.0.1:10085}"
 XRAY_DISABLE_ONLINE_API="${XRAY_DISABLE_ONLINE_API:-0}"
-XRAY_ONLINE_TTL_SEC="${XRAY_ONLINE_TTL_SEC:-90}"
+XRAY_IPLOCK_CONFIRM_INTERVAL_SEC="${XRAY_IPLOCK_CONFIRM_INTERVAL_SEC:-10}"
 XRAY_IPLOCK_WINDOW_SEC="${XRAY_IPLOCK_WINDOW_SEC:-120}"
 XRAY_IPLOCK_SAMPLE_WINDOW_SEC="${XRAY_IPLOCK_SAMPLE_WINDOW_SEC:-75}"
 XRAY_IPLOCK_MIN_HITS="${XRAY_IPLOCK_MIN_HITS:-}"
@@ -255,8 +255,9 @@ ACTIONS=$(python3 - \
     "$XRAY_BINARY" \
     "$XRAY_API_SERVER" \
     "$XRAY_DISABLE_ONLINE_API" \
-    "$XRAY_ONLINE_TTL_SEC" <<'PY'
+    "$XRAY_IPLOCK_CONFIRM_INTERVAL_SEC" <<'PY'
 import datetime
+from concurrent.futures import ThreadPoolExecutor
 import ipaddress
 import json
 import os
@@ -264,6 +265,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 
 (
     mode_op,
@@ -282,7 +284,7 @@ import tempfile
     xray_bin,
     api_server,
     disable_api_s,
-    online_ttl_s,
+    confirm_interval_s,
 ) = sys.argv[1:18]
 
 window = int(win_s) if win_s.isdigit() and int(win_s) > 0 else 120
@@ -292,7 +294,8 @@ now_ts = int(now_s) if now_s.isdigit() else int(datetime.datetime.now().timestam
 min_hits = int(min_hits_s) if min_hits_s.isdigit() and int(min_hits_s) >= 1 else (2 if detect_mode == "balanced" else 1)
 active_tail_sec = int(active_tail_s) if active_tail_s.isdigit() and int(active_tail_s) > 0 else 120
 min_persistent_samples = int(min_pers_s) if min_pers_s.isdigit() and int(min_pers_s) >= 1 else 2
-online_ttl = int(online_ttl_s) if online_ttl_s.isdigit() and int(online_ttl_s) > 0 else 90
+confirm_interval = int(confirm_interval_s) if confirm_interval_s.isdigit() and 0 <= int(confirm_interval_s) <= 30 else 10
+api_clock_start = time.monotonic()
 disable_online_api = disable_api_s == "1"
 global_cutoff = now_ts - window
 
@@ -519,90 +522,108 @@ def evaluate_identities(ip_dict, apply_min_hits=True):
     return effective, sorted(final_map.keys()), final_map
 
 def fetch_online_api(target_emails):
-    res = {}  # email -> ip_dict
-    if disable_online_api or not target_emails or not xray_bin:
-        return res
-    if not (os.path.isfile(xray_bin) and os.access(xray_bin, os.X_OK)):
-        return res
+    # Presence of an email means a valid live result, including zero online IPs.
+    # Missing email means UNKNOWN, never proof that a user is offline.
+    if not target_emails:
+        return {}, {}, {}
+    def unknown(reason):
+        return {}, {email: reason for email in target_emails}, {}
+    if disable_online_api:
+        return unknown("api_disabled")
+    if not xray_bin or not (os.path.isfile(xray_bin) and os.access(xray_bin, os.X_OK)):
+        return unknown("binary_unavailable")
+
+    requested_at = time.monotonic()
+    def parse_ips(entries, observed_mono):
+        observed_at = now_ts + int(observed_mono - api_clock_start)
+        if not isinstance(entries, list):
+            raise ValueError("invalid IP list")
+        bucket = {}
+        for entry in entries:
+            if not isinstance(entry, dict) or not isinstance(entry.get("ip"), str):
+                raise ValueError("invalid IP entry")
+            info = norm_ip_info(entry["ip"])
+            if info is None:
+                # Loopback/unspecified sources cannot identify clients.
+                continue
+            ip_id, fam, subnet = info
+            # v26 OnlineMap lastSeen is link-add time, NOT packet activity.
+            # Stamp current membership so live peers overlap even within a /24.
+            merge_ip_record(bucket, ip_id, fam, subnet, observed_at, is_live=True)
+        return bucket
+
     try:
         proc = subprocess.run(
             [xray_bin, "api", "statsonlineiplist", f"--server={api_server}", "-all"],
-            capture_output=True,
-            text=True,
-            timeout=3,
+            capture_output=True, text=True, timeout=3,
         )
-    except Exception:
-        return res
-
-    if proc.returncode == 0 and proc.stdout.strip():
+    except subprocess.TimeoutExpired:
+        return unknown("api_timeout")
+    except OSError:
+        return unknown("api_unavailable")
+    if proc.returncode == 0:
         try:
             payload = json.loads(proc.stdout)
-        except Exception:
-            return res
-        users_list = payload.get("users")
-        if not isinstance(users_list, list):
-            return res
-        for uobj in users_list:
-            if not isinstance(uobj, dict):
-                continue
-            email = uobj.get("email") or ""
-            if email not in target_emails:
-                continue
-            ips_arr = uobj.get("ips") or []
-            for entry in ips_arr:
-                if not isinstance(entry, dict):
+            if not isinstance(payload, dict) or ("users" not in payload and payload):
+                raise ValueError("invalid response")
+            users_list = payload.get("users", [])  # protobuf may omit empty repeated fields
+            if not isinstance(users_list, list):
+                raise ValueError("invalid users")
+            res = {email: {} for email in target_emails}
+            seen = set()
+            for user in users_list:
+                if not isinstance(user, dict) or not isinstance(user.get("email"), str):
+                    raise ValueError("invalid user")
+                email = user["email"]
+                if email not in target_emails:
                     continue
-                raw_ip = entry.get("ip") or ""
-                last_seen = entry.get("lastSeen", entry.get("last_seen", now_ts))
-                try:
-                    last_seen = int(last_seen)
-                except (TypeError, ValueError):
-                    last_seen = now_ts
-                if last_seen > 0 and (now_ts - last_seen) > online_ttl:
-                    continue
-                info = norm_ip_info(raw_ip)
-                if info is None:
-                    continue
-                ip_id, fam, sub = info
-                ts_val = last_seen if last_seen > 0 else now_ts
-                merge_ip_record(res.setdefault(email, {}), ip_id, fam, sub, ts_val, hits=1, is_live=True)
-        return res
+                if email in seen:
+                    raise ValueError("duplicate user")
+                seen.add(email)
+                res[email] = parse_ips(user.get("ips", []), requested_at)
+            return res, {}, {email: requested_at for email in target_emails}
+        except (ValueError, TypeError, AttributeError):
+            return unknown("invalid_api_response")
 
     err_txt = (proc.stderr or "") + (proc.stdout or "")
-    # Xray v25.x without -all flag: query per-email only for small target sets (e.g. warned users)
+    # Older CLI: bound per-email fallback and preserve partial failure states.
     if "-all" in err_txt and "not defined" in err_txt and len(target_emails) <= 25:
-        for email in sorted(target_emails):
+        res, errors, observed = {}, {}, {}
+        def query_email(email):
+            started = time.monotonic()
             try:
-                p2 = subprocess.run(
+                reply = subprocess.run(
                     [xray_bin, "api", "statsonlineiplist", f"--server={api_server}", "-email", email],
-                    capture_output=True,
-                    text=True,
-                    timeout=2,
+                    capture_output=True, text=True, timeout=2,
                 )
-            except Exception:
-                continue
-            if p2.returncode != 0 or not p2.stdout.strip():
-                continue
-            try:
-                d2 = json.loads(p2.stdout)
-            except Exception:
-                continue
-            ips_map = d2.get("ips")
-            if isinstance(ips_map, dict):
-                for raw_ip, last_seen in ips_map.items():
-                    try:
-                        last_seen = int(last_seen)
-                    except (TypeError, ValueError):
-                        last_seen = now_ts
-                    if last_seen > 0 and (now_ts - last_seen) > online_ttl:
-                        continue
-                    info = norm_ip_info(raw_ip)
-                    if info is None:
-                        continue
-                    ip_id, fam, sub = info
-                    ts_val = last_seen if last_seen > 0 else now_ts
-                    merge_ip_record(res.setdefault(email, {}), ip_id, fam, sub, ts_val, hits=1, is_live=True)
-    return res
+                if reply.returncode != 0:
+                    return email, None, "api_error", started
+                payload = json.loads(reply.stdout)
+                if not isinstance(payload, dict) or not isinstance(payload.get("ips", {}), dict):
+                    raise ValueError("invalid response")
+                if not payload or not ("ips" in payload or "name" in payload):
+                    raise ValueError("unidentified response")
+                return email, parse_ips([{"ip": ip} for ip in payload.get("ips", {})], started), None, started
+            except subprocess.TimeoutExpired:
+                return email, None, "api_timeout", started
+            except (OSError, ValueError, TypeError, AttributeError):
+                return email, None, "invalid_api_response", started
+        # One bounded concurrent round, not up to 25 sequential 2s queries.
+        # Each result keeps its own conservative request-start timestamp.
+        round_start = time.monotonic()
+        with ThreadPoolExecutor(max_workers=min(25, len(target_emails))) as executor:
+            replies = list(executor.map(query_email, sorted(target_emails)))
+        round_end = time.monotonic()
+        for email, ips, error, started in replies:
+            if round_end - round_start > 3 or round_end - started > 3:
+                errors[email] = "stale_api_snapshot"
+            elif error:
+                errors[email] = error
+            else:
+                res[email] = ips
+                observed[email] = started
+        return res, errors, observed
+    return unknown("api_error")
 
 candidates = {}  # user -> [(proto, uuid, exp, ip_limit, min_ts, valid_warn, warn_ts)]
 warn_maps = {}   # proto -> {user: warn_ts}
@@ -662,12 +683,13 @@ for proto in ("vmess", "vless", "trojan"):
     for u in stale:
         del ws[u]
 
-online_api_data = fetch_online_api(set(candidates.keys()))
+online_api_data, online_api_errors, _ = fetch_online_api(set(candidates.keys()))
 
-# Parse access.log for fallback (and for sample tail checks when OnlineMap has no entry)
+# Parse logs only for UNKNOWN users; authoritative empty API data stays empty.
+log_candidates = set(candidates) - set(online_api_data)
 log_full_data = {}   # (proto, user) -> ip_dict
 log_tail_data = {}   # (proto, user) -> ip_dict (for warned users within sample_window)
-if candidates and os.path.isfile(access_log):
+if log_candidates and os.path.isfile(access_log):
     line_re = re.compile(
         r"^(\d{4}/\d{2}/\d{2}\s+\d{2}:\d{2}:\d{2})(?:\.\d+)?\s+(?:from\s+)?(\S+)\s+accepted\s+.*\bemail:\s*(\S+)"
     )
@@ -679,7 +701,7 @@ if candidates and os.path.isfile(access_log):
             if not m:
                 continue
             ts_str, src, email = m.groups()
-            if email not in candidates:
+            if email not in log_candidates:
                 continue
             try:
                 ts = int(datetime.datetime.strptime(ts_str, "%Y/%m/%d %H:%M:%S").timestamp())
@@ -699,7 +721,7 @@ if candidates and os.path.isfile(access_log):
 
 def get_user_ip_dict(proto, email, prefer_tail=False):
     api_ips = online_api_data.get(email)
-    if api_ips:
+    if email in online_api_data:
         return api_ips
     if prefer_tail:
         return log_tail_data.get((proto, email), {})
@@ -772,8 +794,13 @@ for proto, w_user in clear_ops:
     warn_samples_by_proto[proto].pop(w_user, None)
     print(f"CLEAR|{proto}|{w_user}")
 
+pending_locks = []
 for email, entries in sorted(candidates.items()):
     for proto, uuid_val, exp, ip_limit, _, valid_warn, warn_ts in entries:
+        if email not in online_api_data:
+            print(f"DEFER|{proto}|{email}|{online_api_errors.get(email, 'api_unknown')}")
+            if valid_warn:
+                continue
         full_ips = get_user_ip_dict(proto, email, prefer_tail=False)
         eff_full, ips_full, collapsed_full = evaluate_identities(full_ips, apply_min_hits=True)
 
@@ -803,6 +830,12 @@ for email, entries in sorted(candidates.items()):
                 print(f"CLEAR|{proto}|{email}")
             continue
 
+        # A healthy current snapshot within limit vetoes historical evidence.
+        if eff_full <= ip_limit:
+            warn_samples_by_proto[proto].pop(email, None)
+            print(f"CLEAR|{proto}|{email}")
+            continue
+
         # valid_warn == True: evaluate whether violation persisted
         tail_ips = get_user_ip_dict(proto, email, prefer_tail=True)
         st = update_sample_state(proto, email, warn_ts, ip_limit, tail_ips)
@@ -826,19 +859,70 @@ for email, entries in sorted(candidates.items()):
                 st.get("violation_ticks", 0) >= (sample_ticks + 1) // 2
             )
             if eff_pers > ip_limit and sustained:
-                warn_samples_by_proto[proto].pop(email, None)
-                print(f"LOCK|{proto}|{email}|{uuid_val}|{exp}|{eff_pers}|{ip_limit}|{','.join(ips_pers)}")
+                pending_locks.append((proto, email, uuid_val, exp, ip_limit))
             else:
                 warn_samples_by_proto[proto].pop(email, None)
                 print(f"CLEAR|{proto}|{email}")
         else:
             # Strict mode or direct 5m-only checks without intermediate minute ticks
             if eff_full > ip_limit:
-                warn_samples_by_proto[proto].pop(email, None)
-                print(f"LOCK|{proto}|{email}|{uuid_val}|{exp}|{eff_full}|{ip_limit}|{','.join(ips_full)}")
+                pending_locks.append((proto, email, uuid_val, exp, ip_limit))
             else:
                 warn_samples_by_proto[proto].pop(email, None)
                 print(f"CLEAR|{proto}|{email}")
+
+# Confirm only prospective locks; all users share three batched API calls.
+# Never union observations: require the same over-limit identities to survive
+# every snapshot. Historical samples only nominate users for confirmation.
+confirming = {(proto, email): (uuid_val, exp, ip_limit)
+              for proto, email, uuid_val, exp, ip_limit in pending_locks}
+stable_ips = {}
+confirmation_evidence = {}
+for sample in range(3):
+    if not confirming:
+        break
+    if sample:
+        time.sleep(confirm_interval)
+    live_data, live_errors, live_observed = fetch_online_api({email for _, email in confirming})
+    for key, (_, _, ip_limit) in list(confirming.items()):
+        proto, email = key
+        if email not in live_data:
+            print(f"DEFER|{proto}|{email}|{live_errors.get(email, 'api_unknown')}")
+            del confirming[key]
+            continue
+        if time.monotonic() - live_observed[email] > 3:
+            print(f"DEFER|{proto}|{email}|stale_api_snapshot")
+            del confirming[key]
+            continue
+        observed_at = now_ts + int(live_observed[email] - api_clock_start)
+        current = live_data[email]
+        count, ips, _ = evaluate_identities(current, apply_min_hits=False)
+        confirmation_evidence.setdefault(key, []).append({
+            "at": observed_at, "count": count, "ips": ips,
+        })
+        if count <= ip_limit:
+            warn_samples_by_proto[proto].pop(email, None)
+            print(f"CLEAR|{proto}|{email}")
+            del confirming[key]
+            continue
+        stable = set(current) if sample == 0 else stable_ips[key].intersection(current)
+        stable_ips[key] = stable
+        stable_count, _, _ = evaluate_identities(
+            {ip: current[ip] for ip in stable}, apply_min_hits=False)
+        if stable_count <= ip_limit:
+            print(f"DEFER|{proto}|{email}|live_identities_changed")
+            del confirming[key]
+
+for (proto, email), (uuid_val, exp, ip_limit) in confirming.items():
+    if time.monotonic() - live_observed[email] > 3:
+        print(f"DEFER|{proto}|{email}|stale_api_snapshot")
+        continue
+    evidence = json.dumps(confirmation_evidence[(proto, email)], separators=(",", ":"))
+    # Log the final CURRENT snapshot, never historical IPs absent from it.
+    count, ips, _ = evaluate_identities(live_data[email], apply_min_hits=False)
+    print(f"CONFIRM|{proto}|{email}|{evidence}")
+    warn_samples_by_proto[proto].pop(email, None)
+    print(f"LOCK|{proto}|{email}|{uuid_val}|{exp}|{count}|{ip_limit}|{','.join(ips)}")
 
 for proto in ("vmess", "vless", "trojan"):
     save_warn_samples(proto, warn_samples_by_proto[proto])
@@ -851,6 +935,12 @@ if [[ -n "$ACTIONS" ]]; then
         warn_file="${XRAY_LIMIT_DIR}/warn-${proto}"
         iplock_file="${XRAY_LIMIT_DIR}/iplock-${proto}"
         case "$action" in
+            CONFIRM)
+                echo "${NOW_FMT} ${proto} ${user} CONFIRM ${uuid}" >> "$XRAY_IPLOCK_LOG"
+                ;;
+            DEFER)
+                echo "${NOW_FMT} ${proto} ${user} DEFER (live confirmation: ${uuid})" >> "$XRAY_IPLOCK_LOG"
+                ;;
             CLEAR)
                 sed -i "/^${user} /d" "$warn_file"
                 ;;

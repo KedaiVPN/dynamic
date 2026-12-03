@@ -130,6 +130,28 @@ ${TS_A} from 10.10.5.1:0 accepted tcp:1.1.1.1:443 email: u_unlim
 ${TS_B} from 10.10.5.2:0 accepted tcp:8.8.8.8:443 email: u_unlim
 EOF
 
+# Explicit live fixture for lock/clear transitions. The fixture models current
+# membership from recent test records; production never uses logs to confirm.
+LIVE_FIXTURE="$TMP/live-xray"
+cat > "$LIVE_FIXTURE" <<'PYMOCK'
+#!/usr/bin/env python3
+import datetime, json, os, re
+now = int(os.environ["XRAY_NOW_EPOCH"])
+users = {}
+with open(os.environ["XRAY_ACCESS_LOG"]) as stream:
+    for line in stream:
+        match = re.match(r"^(\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2})(?:\.\d+)?\s+(?:from\s+)?(\S+).*email: (\S+)", line)
+        if not match:
+            continue
+        stamp, addr, user = match.groups()
+        ts = int(datetime.datetime.strptime(stamp, "%Y/%m/%d %H:%M:%S").timestamp())
+        if now - 75 <= ts <= now:
+            ip = addr[1:addr.index("]")] if addr.startswith("[") else addr.rsplit(":", 1)[0]
+            users.setdefault(user, {})[ip] = ts
+print(json.dumps({"users": [{"email": user, "ips": [{"ip": ip, "lastSeen": ts} for ip, ts in ips.items()]} for user, ips in users.items()]}))
+PYMOCK
+chmod +x "$LIVE_FIXTURE"
+
 run_iplock() {
     XRAY_CONFIG="$CFG" \
     XRAY_LIMIT_DIR="$TMP/limit" \
@@ -143,6 +165,8 @@ run_iplock() {
     XRAY_IPLOCK_LASTSCAN_FILE="$LASTSCAN" \
     XRAY_DISABLE_ONLINE_API="${TEST_DISABLE_ONLINE_API:-1}" \
     XRAY_BINARY="${TEST_XRAY_BIN:-/nonexistent/xray}" \
+    XRAY_IPLOCK_CONFIRM_INTERVAL_SEC="0" \
+    STATUS_NOTIF_LIB="/nonexistent/dynamic-test-notifications" \
     XRAY_SKIP_RESTART="1" \
     XRAY_NOW_EPOCH="$1" \
     bash "$SCRIPT"
@@ -180,7 +204,7 @@ ${T_S2_B} from 10.10.1.4:0 accepted tcp:8.8.8.8:443 email: u_one
 EOF
 
 T_LOCK=$((T0 + 300))
-run_iplock "$T_LOCK"
+TEST_DISABLE_ONLINE_API=0 TEST_XRAY_BIN="$LIVE_FIXTURE" run_iplock "$T_LOCK"
 
 # u_one violated again on Check 2 (T0+300) => removed from config & placed in iplock-vless with unlock = T_LOCK + 300
 if grep -q '"email": "u_one"' "$CFG"; then
@@ -262,7 +286,7 @@ T_SINGLE=$(date -d "@$((T_UNLOCK + 550))" '+%Y/%m/%d %H:%M:%S')
 cat >> "$LOG" <<EOF
 ${T_SINGLE} from 10.20.3.1:0 accepted tcp:1.1.1.1:443 email: u_one
 EOF
-run_iplock "$((T_UNLOCK + 600))"
+TEST_DISABLE_ONLINE_API=0 TEST_XRAY_BIN="$LIVE_FIXTURE" run_iplock "$((T_UNLOCK + 600))"
 if ! grep -q '"email": "u_one"' "$CFG"; then
     echo "FAIL: u_one dropped back to 1 IP and should stay active" >&2
     exit 1
@@ -291,7 +315,7 @@ cat >> "$LOG" <<EOF
 ${T_P3} from 10.30.1.3:0 accepted tcp:1.1.1.1:443 email: u_one
 ${T_P4} from 10.30.1.4:0 accepted tcp:8.8.8.8:443 email: u_one
 EOF
-run_iplock "$((T_UNLOCK + 1200))"
+TEST_DISABLE_ONLINE_API=0 TEST_XRAY_BIN="$LIVE_FIXTURE" run_iplock "$((T_UNLOCK + 1200))"
 if grep -q '"email": "u_one"' "$CFG"; then
     echo "FAIL: u_one should LOCK on second consecutive 5m check at T_UNLOCK+1200s" >&2
     exit 1
@@ -409,6 +433,8 @@ run_balanced() {
     XRAY_IPLOCK_LASTSCAN_FILE="$LASTSCAN2" \
     XRAY_DISABLE_ONLINE_API="${B_DISABLE_API:-1}" \
     XRAY_BINARY="${B_XRAY_BIN:-/nonexistent/xray}" \
+    XRAY_IPLOCK_CONFIRM_INTERVAL_SEC="0" \
+    STATUS_NOTIF_LIB="/nonexistent/dynamic-test-notifications" \
     XRAY_SKIP_RESTART="1" \
     XRAY_NOW_EPOCH="$1" \
     bash "$SCRIPT"
@@ -479,7 +505,7 @@ $(fmt_ts $((B0 + 285))) from 182.1.3.1:0 accepted tcp:1.1.1.1:443 email: u_share
 $(fmt_ts $((B0 + 290))) from 182.1.3.1:0 accepted tcp:8.8.8.8:443 email: u_share
 EOF
 
-run_balanced "$((B0 + 300))"
+B_DISABLE_API=0 B_XRAY_BIN="$LIVE_FIXTURE" run_balanced "$((B0 + 300))"
 
 # u_handover MUST NOT be locked and its WARN must be cleared
 if ! grep -q '"email": "u_handover"' "$CFG2"; then
