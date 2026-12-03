@@ -2,6 +2,12 @@
 # API Module: Xray Status
 # Args: protocol user
 
+ACCOUNT_EXPIRY_LIB="${ACCOUNT_EXPIRY_LIB:-/usr/lib/account-expiry.sh}"
+if [[ ! -r "$ACCOUNT_EXPIRY_LIB" ]]; then
+    ACCOUNT_EXPIRY_LIB="$(dirname "${BASH_SOURCE[0]}")/../account-expiry.sh"
+fi
+. "$ACCOUNT_EXPIRY_LIB" || exit 1
+
 protocol="$1"
 user="$2"
 
@@ -130,6 +136,8 @@ fi
 used_formatted="$(format_bytes "$used_bytes")"
 total_quota_gb="${limit_gb}GB"
 
+account_expiry_status_fields "$user" "$protocol" "$exp"
+
 # JSON Response
 cat <<EOF
 {
@@ -141,7 +149,8 @@ cat <<EOF
     "quota_limit_gb": "$limit_gb",
     "quota_used_bytes": "$used_bytes",
     "quota_used_formatted": "$used_formatted",
-    "expired": "$exp"
+    "expired": "$exp",
+    $EXPIRY_JSON
   }
 }
 EOF

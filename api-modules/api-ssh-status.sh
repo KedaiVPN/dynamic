@@ -2,6 +2,12 @@
 # API Module: SSH Status
 # Args: user
 
+ACCOUNT_EXPIRY_LIB="${ACCOUNT_EXPIRY_LIB:-/usr/lib/account-expiry.sh}"
+if [[ ! -r "$ACCOUNT_EXPIRY_LIB" ]]; then
+    ACCOUNT_EXPIRY_LIB="$(dirname "${BASH_SOURCE[0]}")/../account-expiry.sh"
+fi
+. "$ACCOUNT_EXPIRY_LIB" || exit 1
+
 user="$1"
 
 if [[ -z "$user" ]]; then
@@ -32,18 +38,15 @@ if [[ -z "$iplimit" ]]; then
 fi
 
 # Get expiry date from /etc/expired-users.db
-exp_timestamp=$(awk -v u="$user" '$1==u && $2=="ssh" {print $3}' /etc/expired-users.db 2>/dev/null | head -n 1)
-if [[ -n "$exp_timestamp" ]]; then
-    exp_date=$(date -d "@$exp_timestamp" +"%Y-%m-%d")
+fallback=$(LC_ALL=C chage -l "$user" | awk -F': ' '/Account expires/{print $2}')
+if exp_timestamp=$(account_expiry_lookup "$user" ssh "$fallback"); then
+    exp_date=$(date -d "@$exp_timestamp" +%F)
 else
-    # Fallback to chage if not found in db
-    exp_date=$(chage -l "$user" | grep "Account expires" | awk -F': ' '{print $2}')
-    if [[ "$exp_date" == "never" ]]; then
-        exp_date="never"
-    else
-        exp_date=$(date -d "$exp_date" +"%Y-%m-%d" 2>/dev/null || echo "unknown")
-    fi
+    exp_date="unknown"
+    [[ "$fallback" == *never* ]] && exp_date="never"
 fi
+
+account_expiry_status_fields "$user" ssh "$exp_date"
 
 # JSON Response
 cat <<EOF
@@ -54,7 +57,8 @@ cat <<EOF
     "username": "$user",
     "status_account": "$status_account",
     "ip_limit": "$iplimit",
-    "expired": "$exp_date"
+    "expired": "$exp_date",
+    $EXPIRY_JSON
   }
 }
 EOF

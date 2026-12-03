@@ -21,6 +21,14 @@ NC='\e[0m'
 
 . /usr/lib/xray-paths.sh
 . /usr/lib/xray-account-detail.sh
+
+ACCOUNT_EXPIRY_LIB="${ACCOUNT_EXPIRY_LIB:-/usr/lib/account-expiry.sh}"
+if [[ ! -r "$ACCOUNT_EXPIRY_LIB" ]]; then
+    ACCOUNT_EXPIRY_LIB="$(dirname "${BASH_SOURCE[0]}")/account-expiry.sh"
+fi
+. "$ACCOUNT_EXPIRY_LIB" || exit 1
+
+
 STATUS_NOTIF_LIB="${STATUS_NOTIF_LIB:-/usr/lib/status-notif.sh}"
 if [ -f "$STATUS_NOTIF_LIB" ]; then
     . "$STATUS_NOTIF_LIB"
@@ -184,20 +192,14 @@ NUMBER_OF_CLIENTS=$(grep -c -E "^#vmsg " "/etc/xray/config.json")
             exp=$(grep "^$user " "/etc/xray/limit/vmess" 2>/dev/null | awk '{print $3}')
         fi
     fi
-    now_ts=$(date +%s)
-    cur_ts=$(awk -v u="$user" '$1==u && $2=="vmess" {val=$3} END{print val}' /etc/expired-users.db 2>/dev/null)
-    if ! [[ "$cur_ts" =~ ^[0-9]+$ ]]; then
-        cur_ts=$(date -d "$exp" +%s 2>/dev/null || echo "$now_ts")
+    cur_ts=$(account_expiry_lookup "$user" "vmess" "$exp") || cur_ts=0
+    if ! new_exp_ts=$(account_expiry_target "$masaaktif" "$cur_ts"); then
+        echo "Invalid renewal duration"; return 1
     fi
-    if [[ "$cur_ts" -lt "$now_ts" ]]; then
-        base_ts="$now_ts"
-    else
-        base_ts="$cur_ts"
-    fi
-    new_exp_ts=$((base_ts + masaaktif * 86400))
-    exp4=$(date -d "@$new_exp_ts" +"%Y-%m-%d")
-    sed -i "/^$user vmess /d" /etc/expired-users.db 2>/dev/null || true
-    echo "$user vmess $new_exp_ts" >> /etc/expired-users.db
+    account_expiry_fields "$new_exp_ts" || return 1
+    exp4="$EXPIRY_DATE"
+    exp_display="$EXPIRY_DISPLAY"
+    account_expiry_store "$user" "$new_exp_ts" "vmess" || return 1
     sed -i "/#vmsg $user/c\#vmsg $user $exp4" /etc/xray/config.json
     sed -i "/#vms $user/c\#vms $user $exp4" /etc/xray/config.json
     sed -i "/^### $user /c\### $user $exp4" /etc/xray/config.json
@@ -267,7 +269,7 @@ NUMBER_OF_CLIENTS=$(grep -c -E "^#vmsg " "/etc/xray/config.json")
     _xray_ui_box_header "VMESS ACCOUNT RENEWED"
     echo ""
     echo -e " ${BIYellow}Client Name : ${BIWhite}$user${NC}"
-    echo -e " ${BIYellow}Expired On  : ${BIGreen}$exp4${NC}"
+    echo -e " ${BIYellow}Expired On  : ${BIGreen}$exp_display${NC}"
     echo -e " ${BIYellow}Limit Baru  : ${BICyan}${quota} GB${NC}"
     echo ""
     _xray_ui_box_footer

@@ -156,6 +156,27 @@ update_local_script() {
     echo -e "[ ${GREEN}OK${NC} ] ${script_name} updated."
 }
 
+# Data-only helper scripts are also syntax-validated before installing.
+update_library_script() {
+    local script_name="$1"
+    local target_file="$2"
+    local tmp_file
+
+    tmp_file=$(mktemp "${target_file}.update.XXXXXX")
+    if download_with_retry "${REPO}/${script_name}?v=$(date +%s)" "$tmp_file" && bash -n "$tmp_file"; then
+        chmod 644 "$tmp_file"
+        mv "$tmp_file" "$target_file"
+        echo -e "[ ${GREEN}OK${NC} ] ${script_name} updated."
+    else
+        rm -f "$tmp_file"
+        echo -e "[ ${RED}ERROR${NC} ] Failed to update ${script_name}; existing file was kept."
+        return 1
+    fi
+}
+
+# Install required helper before publishing any dependent menu/API files.
+update_library_script "account-expiry.sh" "/usr/lib/account-expiry.sh" || exit 1
+
 # Refresh every terminal-side VMESS/VLESS/Trojan creator. Older servers used
 # stale hardcoded /vmess,/vless,/trojan-ws values even after custom-path itself
 # was installed; these scripts must read /usr/lib/xray-paths.sh too.
@@ -205,24 +226,7 @@ update_local_script "slowdns.sh" "/usr/bin/slowdns" || true
 update_local_script "add-slowdns.sh" "/usr/bin/add-slowdns" || true
 update_local_script "trial-slowdns.sh" "/usr/bin/trial-slowdns" || true
 update_local_script "del-slowdns.sh" "/usr/bin/del-slowdns" || true
-
-# Data-only helper scripts are also syntax-validated before installing.
-update_library_script() {
-    local script_name="$1"
-    local target_file="$2"
-    local tmp_file
-
-    tmp_file=$(mktemp "${target_file}.update.XXXXXX")
-    if download_with_retry "${REPO}/${script_name}?v=$(date +%s)" "$tmp_file" && bash -n "$tmp_file"; then
-        chmod 644 "$tmp_file"
-        mv "$tmp_file" "$target_file"
-        echo -e "[ ${GREEN}OK${NC} ] ${script_name} updated."
-    else
-        rm -f "$tmp_file"
-        echo -e "[ ${RED}ERROR${NC} ] Failed to update ${script_name}; existing file was kept."
-        return 1
-    fi
-}
+update_local_script "renew-slowdns.sh" "/usr/bin/renew-slowdns" || exit 1
 
 # Update only the manager and metadata reader. SlowDNS remains opt-in: users
 # activate or migrate it explicitly from menu SSH → SLOWDNS.
@@ -1096,10 +1100,9 @@ update_api_module() {
     echo -e "[ ${GREEN}INFO${NC} ] Updating ${script_name}..."
     download_with_retry "${REPO}/api-modules/${script_name}?v=$(date +%s)" "$tmp_file" || true
 
-    if [ -f "$tmp_file" ] && grep -q "$verify_string" "$tmp_file"; then
+    if [ -s "$tmp_file" ] && grep -q "$verify_string" "$tmp_file" && bash -n "$tmp_file"; then
         echo -e "[ ${GREEN}OK${NC} ] ${script_name} downloaded and verified."
-        rm -f "$target_file"
-        mv "$tmp_file" "$target_file"
+        mv -f "$tmp_file" "$target_file"
         chmod +x "$target_file"
     else
         echo -e "[ ${RED}ERROR${NC} ] Failed to update ${script_name}!"

@@ -66,6 +66,17 @@ wget -q https://raw.githubusercontent.com/KedaiVPN/dynamic/main/setup.sh && chmo
 wget -q -O update.sh https://raw.githubusercontent.com/KedaiVPN/dynamic/main/update.sh && chmod +x update.sh && ./update.sh
   ```
 
+### Presisi expired dan perpanjangan akun
+
+- Renew SSH, VMess, VLESS, Trojan, dan SlowDNS menyimpan Unix timestamp lengkap, termasuk jam dan menit.
+- Perpanjangan jumlah hari dihitung dari `max(waktu sekarang, expired lama) + hari × 86400`. Sisa masa aktif tidak hilang; akun yang sudah expired dihitung dari waktu renew, selama akunnya masih ada.
+- Terminal menampilkan waktu lengkap. Renew SlowDNS gabungan tersedia di **Menu SSH → SlowDNS → 8. Renew Account SlowDNS** dan menyinkronkan SSH, VMess, serta VLESS.
+- Respons API create/renew/status tetap mempertahankan `expired` (tanggal) agar integrasi lama kompatibel, dengan tambahan `expired_timestamp` (detik Unix), `expired_at` (ISO 8601 beserta zona waktu), dan `expired_display` (tanggal, jam, menit, zona waktu).
+- Input renew API tetap mendukung jumlah hari, timestamp detik/milidetik, dan tanggal/waktu absolut. Tanggal absolut tanpa jam berarti pukul `00:00` di zona waktu server.
+- Akun lama memakai timestamp database jika tersedia; jika hanya tersisa tanggal, jam lama tidak dapat dipulihkan dan digunakan fallback tanggal tersebut.
+- Penghapusan otomatis menggunakan timestamp melalui cron setiap menit. Tanggal expired Linux hanya batas pengaman harian setelah timestamp sebenarnya, bukan sumber perhitungan renew.
+- Perintah **install** dan **update** di atas memasang helper `/usr/lib/account-expiry.sh`, menu terminal, dan modul API terbaru dari branch `main`; tidak perlu menyalin file manual. Setelah update, buka kembali menu terminal yang masih terbuka agar tidak memakai fungsi lama di memori.
+
 ♦️ Restore Migrasi (Dari Telegram)
 ```html
 wget -qO restore-migrasi.sh https://raw.githubusercontent.com/KedaiVPN/dynamic/main/restore-migrasi.sh && chmod +x restore-migrasi.sh && ./restore-migrasi.sh

@@ -5,6 +5,12 @@
 
 . /usr/lib/xray-paths.sh
 
+ACCOUNT_EXPIRY_LIB="${ACCOUNT_EXPIRY_LIB:-/usr/lib/account-expiry.sh}"
+if [[ ! -r "$ACCOUNT_EXPIRY_LIB" ]]; then
+    ACCOUNT_EXPIRY_LIB="$(dirname "${BASH_SOURCE[0]}")/../account-expiry.sh"
+fi
+. "$ACCOUNT_EXPIRY_LIB" || exit 1
+
 protocol="$1"
 raw_user="$2"
 exp_days=$(echo "$3" | tr -d '\r\n')
@@ -78,6 +84,8 @@ if [[ -z "$exp_date" ]]; then
   echo '{"status": "error", "message": "Failed to parse expiration date"}'
   exit 1
 fi
+
+account_expiry_fields "$exp_timestamp" || exit 1
 
 # Domain
 domain=$(cat /etc/xray/domain 2>/dev/null)
@@ -161,6 +169,7 @@ cat <<EOF
     "username": "$user",
     "domain": "$domain",
     "expired": "$exp_date",
+    $EXPIRY_JSON,
     "ip_limit": "$iplimit",
     "quota": "$quota",
     $data_out

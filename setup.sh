@@ -550,9 +550,12 @@ download_or_copy "slowdns.sh" "/usr/bin/slowdns"
 download_or_copy "add-slowdns.sh" "/usr/bin/add-slowdns"
 download_or_copy "trial-slowdns.sh" "/usr/bin/trial-slowdns"
 download_or_copy "del-slowdns.sh" "/usr/bin/del-slowdns"
+download_or_copy "renew-slowdns.sh" "/usr/bin/renew-slowdns"
+chmod +x /usr/bin/renew-slowdns
 download_or_copy "slowdns-config.sh" "/usr/lib/slowdns-config.sh"
 download_or_copy "xray-paths.sh" "/usr/lib/xray-paths.sh"
 download_or_copy "xray-account-detail.sh" "/usr/lib/xray-account-detail.sh"
+download_or_copy "account-expiry.sh" "/usr/lib/account-expiry.sh"
 download_or_copy "status-notif.sh" "/usr/lib/status-notif.sh"
 download_or_copy "webmin.sh" "/usr/bin/wbm"
 download_or_copy "xp.sh" "/usr/bin/xp"
@@ -586,6 +589,7 @@ chmod 644 /usr/lib/slowdns-config.sh
 # enables it later from menu SSH → SLOWDNS after DNS delegation is configured.
 chmod 644 /usr/lib/xray-paths.sh
 chmod 644 /usr/lib/xray-account-detail.sh
+chmod 644 /usr/lib/account-expiry.sh
 chmod 644 /usr/lib/status-notif.sh
 chmod +x /usr/bin/usernew
 chmod +x /usr/bin/autoreboot

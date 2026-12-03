@@ -26,6 +26,12 @@ if [ -f "$STATUS_NOTIF_LIB" ]; then
     . "$STATUS_NOTIF_LIB"
 fi
 
+ACCOUNT_EXPIRY_LIB="${ACCOUNT_EXPIRY_LIB:-/usr/lib/account-expiry.sh}"
+if [[ ! -r "$ACCOUNT_EXPIRY_LIB" ]]; then
+    ACCOUNT_EXPIRY_LIB="$(dirname "${BASH_SOURCE[0]}")/account-expiry.sh"
+fi
+. "$ACCOUNT_EXPIRY_LIB" || exit 1
+
 # // Export Color & Information
 export RED='\033[0;31m'
 export GREEN='\033[0;32m'
@@ -494,14 +500,22 @@ read -p " Username : " User
 egrep "^$User" /etc/passwd >/dev/null
 if [ $? -eq 0 ]; then
 read -p " Day Extend : " Days
-Today=`date +%s`
-Days_Detailed=$(( $Days * 86400 ))
-Expire_On=$(($Today + $Days_Detailed))
-Expiration=$(date -u --date="1970-01-01 $Expire_On sec GMT" +%Y/%m/%d)
-Expiration_Display=$(date -u --date="1970-01-01 $Expire_On sec GMT" '+%d %b %Y')
+fallback=$(LC_ALL=C chage -l "$User" | awk -F': ' '/Account expires/{print $2}')
+current_exp=$(account_expiry_lookup "$User" ssh "$fallback") || current_exp=0
+if ! Expire_On=$(account_expiry_target "$Days" "$current_exp"); then
+    echo "Invalid renewal duration"; return 1
+fi
+account_expiry_fields "$Expire_On" || return 1
+Expiration="$EXPIRY_OS_DATE"
+Expiration_Display="$EXPIRY_DISPLAY"
 was_locked=$(passwd -S "$User" 2>/dev/null | awk '{print $2}')
-passwd -u $User
-usermod -e  $Expiration $User
+if ! usermod -e "$Expiration" "$User"; then
+    echo "Failed to update system expiry"; return 1
+fi
+if ! account_expiry_store "$User" "$Expire_On" ssh; then
+    echo "Failed to save expiry database"; return 1
+fi
+passwd -u "$User"
 if [[ "$was_locked" == "L" ]]; then
     rm -f "/tmp/lock-$User" "/run/ssh-autokill/$User.unlock" "/run/ssh-autokill/$User.warn" 2>/dev/null || true
     echo "$(date '+%Y-%m-%d %H:%M:%S') - $User - UNLOCKED (renewed)" >> /root/log-limit.txt 2>/dev/null || true
@@ -509,8 +523,6 @@ if [[ "$was_locked" == "L" ]]; then
         send_account_status_notif "ssh" "$User" "unlocked" "renewed" "{\"previous_lock\":\"multi_ip\"}"
     fi
 fi
-egrep "^$User" /etc/passwd >/dev/null
-echo -e "$Pass\n$Pass\n"|passwd $User &> /dev/null
 clear && printf '\033[3J'
 _ssh_ui_box_header "RENEW USER SSH"
 echo -e ""

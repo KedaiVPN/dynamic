@@ -2,6 +2,12 @@
 # API Module: SlowDNS Create (All-in-One: SSH + VMess + VLess)
 # Args: user pass exp_days quota iplimit
 
+ACCOUNT_EXPIRY_LIB="${ACCOUNT_EXPIRY_LIB:-/usr/lib/account-expiry.sh}"
+if [[ ! -r "$ACCOUNT_EXPIRY_LIB" ]]; then
+    ACCOUNT_EXPIRY_LIB="$(dirname "${BASH_SOURCE[0]}")/../account-expiry.sh"
+fi
+. "$ACCOUNT_EXPIRY_LIB" || exit 1
+
 raw_user="$1"
 pass="$2"
 exp_days=$(echo "$3" | tr -d '\r\n')
@@ -86,7 +92,9 @@ if [[ -z "$exp_date" ]]; then
 fi
 
 # 1. Create SSH User
-useradd -e "$exp_date" -s /bin/false -M "$user" >/dev/null 2>&1
+account_expiry_fields "$exp_timestamp" || exit 1
+
+useradd -e "$EXPIRY_OS_DATE" -s /bin/false -M "$user" >/dev/null 2>&1
 echo -e "${pass}\n${pass}\n" | passwd "$user" >/dev/null 2>&1
 
 echo "$user ssh $exp_timestamp" >> /etc/expired-users.db
@@ -149,6 +157,7 @@ cat <<EOF
     "pubkey": "$SLOWDNS_PUBKEY",
     "dns": "$SLOWDNS_DOMAIN",
     "expired": "$exp_date",
+    $EXPIRY_JSON,
     "ip_limit": "$iplimit",
     "quota": "$quota",
     "vmess_nontls_link": "$vmess_link",

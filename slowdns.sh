@@ -452,6 +452,7 @@ menu() {
         echo -e "${BIRed} ║   ${BIRed}[${BIWhite} 5${BIRed}]${BIWhite} Create Account SlowDNS                       ${BIRed}║${NC}"
         echo -e "${BIRed} ║   ${BIRed}[${BIWhite} 6${BIRed}]${BIWhite} Trial Account SlowDNS                        ${BIRed}║${NC}"
         echo -e "${BIRed} ║   ${BIRed}[${BIWhite} 7${BIRed}]${BIWhite} Delete Account SlowDNS                       ${BIRed}║${NC}"
+        echo -e "${BIRed} ║   ${BIRed}[${BIWhite} 8${BIRed}]${BIWhite} Renew Account SlowDNS                        ${BIRed}║${NC}"
         echo -e "${BIRed} ║   ${BIRed}[${BIWhite} x${BIRed}]${BIWhite} Kembali ke Menu SSH                          ${BIRed}║${NC}"
         echo -e "${BIRed} ╚═════════════════════════════════════════════════════╝${NC}"
         echo -e "     ${BIYellow}Press x or [ Ctrl+C ] • To-${BIWhite}Exit${NC}"
@@ -488,6 +489,14 @@ menu() {
                 elif [[ -f "$(dirname "$0")/del-slowdns.sh" ]]; then
                     bash "$(dirname "$0")/del-slowdns.sh"
                 fi
+                ;;
+            8|08)
+                if [[ -f /usr/bin/renew-slowdns ]]; then
+                    bash /usr/bin/renew-slowdns
+                else
+                    bash "$(dirname "$0")/renew-slowdns.sh"
+                fi
+                read -n 1 -s -r -p "Press any key to back on menu"
                 ;;
             x|X) return 0 ;;
             *) echo "Press any key to back on menu"; sleep 1 ;;
