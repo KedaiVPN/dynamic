@@ -689,10 +689,10 @@ online_api_data, online_api_errors, _ = fetch_online_api(set(candidates.keys()))
 log_candidates = set(candidates) - set(online_api_data)
 log_full_data = {}   # (proto, user) -> ip_dict
 log_tail_data = {}   # (proto, user) -> ip_dict (for warned users within sample_window)
+line_re = re.compile(
+    r"^(\d{4}/\d{2}/\d{2}\s+\d{2}:\d{2}:\d{2})(?:\.\d+)?\s+(?:from\s+)?(\S+)\s+accepted\s+.*\bemail:\s*(\S+)"
+)
 if log_candidates and os.path.isfile(access_log):
-    line_re = re.compile(
-        r"^(\d{4}/\d{2}/\d{2}\s+\d{2}:\d{2}:\d{2})(?:\.\d+)?\s+(?:from\s+)?(\S+)\s+accepted\s+.*\bemail:\s*(\S+)"
-    )
     with open(access_log, "r", errors="replace") as f:
         for line in f:
             if " accepted " not in line or " email: " not in line:
@@ -871,6 +871,77 @@ for email, entries in sorted(candidates.items()):
                 warn_samples_by_proto[proto].pop(email, None)
                 print(f"CLEAR|{proto}|{email}")
 
+def is_ipv4_handover(activity):
+    # A/B/A needs repeated activity on each leg, not merely an idle second IP.
+    shared = [ts for ts, ips in activity.items() if len(ips) == 2]
+    if len(shared) > 1:
+        return False
+    runs = []
+    for ts, ips in sorted(activity.items()):
+        if len(ips) != 1:
+            continue
+        ip = next(iter(ips))
+        if runs and ts - runs[-1][1][-1] > 5:
+            return False
+        if not runs or ip != runs[-1][0]:
+            runs.append((ip, []))
+        runs[-1][1].append(ts)
+    if len(runs) != 3 or any(len(seconds) < 3 for _, seconds in runs):
+        return False
+    return not shared or any(
+        before[1][-1] < shared[0] < after[1][0]
+        for before, after in zip(runs, runs[1:])
+    )
+
+
+def recent_handover_emails(ipv4_by_email, end_ts):
+    # Read once for all candidates, only after live confirmation. Include new
+    # activity during confirmation so it can disprove the handover pattern.
+    if not ipv4_by_email or not os.path.isfile(access_log):
+        return set()
+    start_ts = now_ts - 30
+    tail_bytes = 1024 * 1024
+    try:
+        with open(access_log, "rb") as f:
+            offset = max(0, f.seek(0, os.SEEK_END) - tail_bytes)
+            f.seek(offset)
+            data = f.read(tail_bytes)
+    except OSError:
+        return set()
+    if offset:
+        data = data.partition(b"\n")[2]
+    complete = data.rpartition(b"\n")[0]
+    activity = {}
+    other_ipv4 = set()
+    covers_window = not offset
+    for line in complete.split(b"\n"):
+        match = line_re.match(line.decode(errors="replace"))
+        if not match:
+            continue
+        stamp, src, email = match.groups()
+        if email not in ipv4_by_email and covers_window:
+            continue
+        try:
+            ts = int(datetime.datetime.strptime(stamp, "%Y/%m/%d %H:%M:%S").timestamp())
+        except ValueError:
+            continue
+        if ts <= start_ts:
+            covers_window = True
+        if email not in ipv4_by_email or not start_ts <= ts <= end_ts:
+            continue
+        info = norm_ip_info(src)
+        if info is None or info[1] != 4:
+            continue
+        if info[0] not in ipv4_by_email[email]:
+            other_ipv4.add(email)
+            continue
+        activity.setdefault(email, {}).setdefault(ts, set()).add(info[0])
+    if not covers_window:
+        return set()
+    return {email for email, seconds in activity.items()
+            if email not in other_ipv4 and is_ipv4_handover(seconds)}
+
+
 # Confirm only prospective locks; all users share three batched API calls.
 # Never union observations: require the same over-limit identities to survive
 # every snapshot. Historical samples only nominate users for confirmation.
@@ -913,9 +984,31 @@ for sample in range(3):
             print(f"DEFER|{proto}|{email}|live_identities_changed")
             del confirming[key]
 
+handover_candidates = {}
+if detect_mode == "balanced":
+    for key, (_, _, ip_limit) in confirming.items():
+        _, email = key
+        if ip_limit != 1:
+            continue
+        ipv4 = {ip for ip, rec in live_data[email].items() if rec["family"] == 4}
+        if len(ipv4) != 2 or not ipv4 <= stable_ips[key]:
+            continue
+        # Exactly the same IPv4 pair throughout; a separate IPv6 excess
+        # or a third IPv4 must not be excused by a two-address handover.
+        if any(s["count"] != 2 or len(s["ips"]) > 3 for s in confirmation_evidence[key]):
+            continue
+        handover_candidates[key] = ipv4
+handover_emails = recent_handover_emails(
+    {email: ipv4 for (_, email), ipv4 in handover_candidates.items()},
+    now_ts + int(time.monotonic() - api_clock_start),
+)
+
 for (proto, email), (uuid_val, exp, ip_limit) in confirming.items():
     if time.monotonic() - live_observed[email] > 3:
         print(f"DEFER|{proto}|{email}|stale_api_snapshot")
+        continue
+    if (proto, email) in handover_candidates and email in handover_emails:
+        print(f"DEFER|{proto}|{email}|ipv4_handover_pattern")
         continue
     evidence = json.dumps(confirmation_evidence[(proto, email)], separators=(",", ":"))
     # Log the final CURRENT snapshot, never historical IPs absent from it.

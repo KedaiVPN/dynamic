@@ -268,6 +268,71 @@ json.loads = slow_loads
         self.assert_locked(False)
         self.assertIn('live_identities_changed', (self.base / 'iplock.log').read_text())
 
+    def write_handover_trace(self, first_second):
+        # Redacted access-log timing: A, one shared second, eight seconds of B, then A.
+        with self.access.open('w') as stream:
+            for offset in range(20):
+                if offset == 5:
+                    peers = IPS
+                elif 6 <= offset < 14:
+                    peers = IPS[1:]
+                else:
+                    peers = IPS[:1]
+                stamp = datetime.datetime.fromtimestamp(first_second + offset).strftime('%Y/%m/%d %H:%M:%S')
+                for user, _ in PROTOCOLS.values():
+                    for ip in peers:
+                        stream.write(f'{stamp}.123456 from {ip}:0 accepted tcp:192.0.2.99:443 email: {user}\n')
+
+    def test_balanced_defers_rapid_ipv4_handover_despite_stable_online_map(self):
+        # Stable membership models overlapping old/new links; it was not captured live.
+        payload = self.payload(IPS + ['2001:db8:1::1'])
+        for off in (0, 60, 120, 180, 240):
+            self.run_tick(T0 + off, [payload])
+        self.write_handover_trace(T0 + 280)
+        self.run_tick(T0 + 300, [payload])
+        self.assert_locked(False)
+        self.assertEqual(self.config.read_text(), self.original)
+        history = (self.base / 'iplock.log').read_text()
+        for proto, (user, _) in PROTOCOLS.items():
+            self.assertIn(f'{proto} {user} DEFER (live confirmation: ipv4_handover_pattern)', history)
+            self.assertTrue((self.limits / f'warn-{proto}').read_text().strip(), proto)
+
+        # The veto is temporary and scoped to the observed window.
+        self.add_log(T0 + 600)
+        self.run_tick(T0 + 600, [payload])
+        self.assert_locked(True)
+
+    def test_balanced_handover_does_not_veto_overlap_during_confirmation(self):
+        self.env['XRAY_IPLOCK_CONFIRM_INTERVAL_SEC'] = '1'
+        self.run_tick(T0, [self.payload()])
+        self.write_handover_trace(T0 + 280)
+        self.add_log(T0 + 321)  # The first shared second starts after the scan.
+        self.run_tick(T0 + 300, [self.payload()])
+        self.assert_locked(True)
+
+    def test_balanced_handover_does_not_veto_a_third_observed_ipv4(self):
+        self.run_tick(T0, [self.payload()])
+        self.write_handover_trace(T0 + 280)
+        stamp = datetime.datetime.fromtimestamp(T0 + 298).strftime('%Y/%m/%d %H:%M:%S')
+        with self.access.open('a') as stream:
+            for user, _ in PROTOCOLS.values():
+                stream.write(f'{stamp} from 192.0.2.10:0 accepted tcp:192.0.2.99:443 email: {user}\n')
+        self.run_tick(T0 + 300, [self.payload()])
+        self.assert_locked(True)
+
+    def test_balanced_handover_does_not_veto_independent_ipv6_overage(self):
+        payload = self.payload(IPS + ['2001:db8:1::1', '2001:db8:2::1'])
+        self.run_tick(T0, [payload])
+        self.write_handover_trace(T0 + 280)
+        self.run_tick(T0 + 300, [payload])
+        self.assert_locked(True)
+
+    def test_strict_ignores_handover_veto(self):
+        self.prepare_warning()
+        self.write_handover_trace(T0 + 280)
+        self.run_tick(T0 + 300, [self.payload()])
+        self.assert_locked(True)
+
     def test_balanced_persistent_live_violation_still_locks(self):
         for off in (0, 60, 120, 180, 240, 300):
             self.run_tick(T0 + off, [self.payload(last_seen=T0 - 3600)])
