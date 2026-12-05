@@ -345,6 +345,7 @@ local -A DROPBEAR_KEY_TO_USER=()
 # 3. Inspect Only Inbound Established SSH / Dropbear Sockets
 local -A SEEN_SOCKS=()
 local -a LOGIN_ENTRIES=()
+local -a UNKNOWN_ENTRIES=()
 while read -r state _ _ local_addr remote_addr proc_info; do
     [ "$state" == "ESTAB" ] || continue
     local local_port="${local_addr##*:}"
@@ -403,6 +404,11 @@ while read -r state _ _ local_addr remote_addr proc_info; do
         [ -n "$mapped_ip" ] && real_ip="$mapped_ip"
     fi
 
+    if _cek_is_loopback "$real_ip"; then
+        UNKNOWN_ENTRIES+=("$user")
+        continue
+    fi
+
     LOGIN_ENTRIES+=("${user}|${real_ip}")
 done < <(ss -H -tnp 2>/dev/null)
 
@@ -412,6 +418,13 @@ if [ ${#LOGIN_ENTRIES[@]} -gt 0 ]; then
     done
 else
     echo -e " ${BIYellow}No active SSH user login${NC}"
+fi
+
+# Sesi yang IP aslinya tidak bisa dipastikan (loopback tanpa mapping ws-stunnel).
+if [ ${#UNKNOWN_ENTRIES[@]} -gt 0 ]; then
+    printf '%s\n' "${UNKNOWN_ENTRIES[@]}" | sort | uniq -c | while read -r cnt user; do
+        printf "%-15s | %s\n" "$user" "${BIYellow}UNKNOWN (${cnt} sesi loopback)${NC}"
+    done
 fi
 
 echo -e "${BIRed} ╚══════════════════════════════════════════════════════════╝${NC}"

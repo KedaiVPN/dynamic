@@ -415,12 +415,16 @@ def main(host=LISTENING_ADDR, port=LISTENING_PORT):
     print("Listening port: " + str(LISTENING_PORT) + "\n")
     print(":-------------------------:\n")
 
-    # Truncate Log on Start to clean stale ports
+    # Truncate Log on Start to clean stale ports.
+    # Keep it root-only writable: tendang trusts these CONNECT records as evidence.
     try:
         open(LOG_FILE, 'w').close()
-        os.chmod(LOG_FILE, 0o666)
+        os.chmod(LOG_FILE, 0o640)
     except:
         pass
+    # Drop mapping files left behind by a previous process; a stale entry can
+    # point at an ephemeral port that a different client now owns.
+    reset_active_mappings()
 
     server = Server(LISTENING_ADDR, LISTENING_PORT)
     server.start()

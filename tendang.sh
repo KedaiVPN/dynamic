@@ -26,6 +26,13 @@ SCAN_INTERVAL_SEC="${SCAN_INTERVAL_SEC:-300}"
 SCAN_GRACE_SEC="${SCAN_GRACE_SEC:-5}"
 WARN_TTL_SEC="${WARN_TTL_SEC:-900}"
 MIN_SESSION_AGE_SEC="${MIN_SESSION_AGE_SEC:-75}"
+# Socket loopback yang tidak menerima/mengirim paket selama ini dianggap sisa handover.
+STALE_SOCKET_IDLE_SEC="${STALE_SOCKET_IDLE_SEC:-90}"
+# Mapping WS lebih tua dari ini diabaikan (melindungi dari port reuse setelah restart).
+MAPPING_MAX_AGE_SEC="${MAPPING_MAX_AGE_SEC:-600}"
+# Fallback pembacaan /var/log/ws-stunnel.log bila mapping file tidak tersedia.
+ENABLE_WS_LOG_FALLBACK="${ENABLE_WS_LOG_FALLBACK:-1}"
+WS_LOG_TAIL_LINES="${WS_LOG_TAIL_LINES:-5000}"
 LIMIT_FILE="${LIMIT_FILE:-/etc/ssh/limit-user.conf}"
 DURATION_FILE="${DURATION_FILE:-/etc/ssh/autokill-duration.conf}"
 LOG_FILE="${LOG_FILE:-/root/log-limit.txt}"
@@ -71,6 +78,69 @@ normalize_ip() {
     ip="${ip%]}"
     ip="${ip#::ffff:}"
     echo "$ip"
+}
+
+is_ipv4_literal() { [[ "$1" == *.* && "$1" != *:* ]]; }
+
+# Prefix /64 kanonik (hex lowercase) untuk alamat IPv6 apa pun.
+ipv6_prefix64() {
+    local ip="$1" head tail fill i out
+    local -a h=() g=() p=()
+    ip="${ip%%\%*}"
+    ip="${ip,,}"
+    if [[ "$ip" == *"::"* ]]; then
+        head="${ip%%::*}"
+        tail="${ip#*::}"
+        [[ -n "$head" ]] && IFS=':' read -ra h <<< "$head"
+        [[ -n "$tail" ]] && IFS=':' read -ra g <<< "$tail"
+        fill=$(( 8 - ${#h[@]} - ${#g[@]} ))
+        out=""
+        for ((i=0; i<${#h[@]}; i++)); do out+="${h[i]:-0}:"; done
+        for ((i=0; i<fill; i++)); do out+="0:"; done
+        for ((i=0; i<${#g[@]}; i++)); do out+="${g[i]:-0}:"; done
+        ip="${out%:}"
+    fi
+    IFS=':' read -ra p <<< "$ip"
+    printf '%x:%x:%x:%x::/64' \
+        "$((16#${p[0]:-0}))" "$((16#${p[1]:-0}))" \
+        "$((16#${p[2]:-0}))" "$((16#${p[3]:-0}))"
+}
+
+# Identitas perangkat: IPv4 apa adanya, IPv6 dilipat ke /64 (privacy address rotate).
+ip_identity() {
+    local ip="$1"
+    if is_ipv4_literal "$ip"; then
+        printf '%s' "$ip"
+    else
+        ipv6_prefix64 "$ip"
+    fi
+}
+
+# Kunci grup pelipatan CGNAT: IPv4 -> /16, IPv6 -> /64.
+ip_group_key() {
+    local ip="$1"
+    if is_ipv4_literal "$ip"; then
+        local -a oct=()
+        IFS='.' read -ra oct <<< "$ip"
+        printf 'v4:%s.%s' "${oct[0]:-0}" "${oct[1]:-0}"
+    else
+        printf 'v6:%s' "$(ipv6_prefix64 "$ip")"
+    fi
+}
+
+valid_ip_literal() {
+    local ip="$1"
+    if is_ipv4_literal "$ip"; then
+        [[ "$ip" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || return 1
+        local -a o=()
+        local part
+        IFS='.' read -ra o <<< "$ip"
+        for part in "${o[@]}"; do
+            [ "$((10#$part))" -le 255 ] || return 1
+        done
+        return 0
+    fi
+    [[ "$ip" == *:* && "$ip" =~ ^[0-9a-fA-F:.]+$ ]]
 }
 
 format_ts() {
@@ -133,6 +203,13 @@ if [ -d "$ACTIVE_MAPPING_DIR" ]; then
         backend_port="${BASH_REMATCH[1]}"
         source_port="${BASH_REMATCH[2]}"
         expected_token="${BASH_REMATCH[3]}"
+        # Abaikan mapping basi: file tua bisa menunjuk port yang sudah dipakai ulang.
+        mapping_mtime=$(stat -c %Y "$mapping_file" 2>/dev/null || echo 0)
+        if [[ "$mapping_mtime" =~ ^[0-9]+$ ]] && [ "$mapping_mtime" -gt 0 ]; then
+            if [ $((now_epoch - mapping_mtime)) -gt "$MAPPING_MAX_AGE_SEC" ]; then
+                continue
+            fi
+        fi
         IFS='|' read -r mapping_token mapped_ip < "$mapping_file" || continue
         [[ "$mapping_token" == "$expected_token" && -n "$mapped_ip" ]] || continue
         mapped_ip=$(normalize_ip "$mapped_ip")
@@ -140,6 +217,40 @@ if [ -d "$ACTIVE_MAPPING_DIR" ]; then
         ACTIVE_SOCKET_TO_REAL_IP["${backend_port}|${source_port}"]="$mapped_ip"
     done < <(find "$ACTIVE_MAPPING_DIR" -maxdepth 1 -type f -print0 2>/dev/null)
 fi
+
+# Fallback: reconstruct source-port -> real IP from the ws-stunnel CONNECT/DISCONNECT log.
+# Only used for loopback sockets that have no live mapping file.
+declare -A PORT_TO_REAL_IP
+if [ "$ENABLE_WS_LOG_FALLBACK" = "1" ] && [ -r "$WS_LOG_FILE" ] && [ ${#ACTIVE_SOCKET_TO_REAL_IP[@]} -eq 0 ]; then
+    while IFS='|' read -r _ws_ts _ws_action _ws_port _ws_ip; do
+        [[ "$_ws_port" =~ ^[0-9]+$ ]] || continue
+        if [ "$_ws_action" = "CONNECT" ]; then
+            _ws_ip=$(normalize_ip "${_ws_ip:-}")
+            valid_ip_literal "$_ws_ip" || continue
+            is_loopback_ip "$_ws_ip" && continue
+            PORT_TO_REAL_IP["$_ws_port"]="$_ws_ip"
+        elif [ "$_ws_action" = "DISCONNECT" ]; then
+            unset 'PORT_TO_REAL_IP[$_ws_port]'
+        fi
+    done < <(tail -n "$WS_LOG_TAIL_LINES" "$WS_LOG_FILE" 2>/dev/null)
+fi
+
+# --- Phase 1b: Socket idle time (ss -tnoi) to drop dead loopback handover sockets ---
+declare -A SOCKET_IDLE_SEC
+_last_key=""
+while IFS= read -r _line; do
+    if [[ "$_line" =~ ^ESTAB[[:space:]]+[0-9]+[[:space:]]+[0-9]+[[:space:]]+([^[:space:]]+)[[:space:]]+([^[:space:]]+) ]]; then
+        _last_key="${BASH_REMATCH[1]}|${BASH_REMATCH[2]}"
+        continue
+    fi
+    [[ -n "$_last_key" ]] || continue
+    if [[ "$_line" =~ lastrcv:([0-9]+) ]]; then
+        SOCKET_IDLE_SEC["$_last_key"]="${BASH_REMATCH[1]}"
+        _last_key=""
+    elif [[ "$_line" =~ lastsnd:([0-9]+) ]] && [ -z "${SOCKET_IDLE_SEC[$_last_key]:-}" ]; then
+        SOCKET_IDLE_SEC["$_last_key"]="${BASH_REMATCH[1]}"
+    fi
+done < <(ss -H -tnoi 2>/dev/null)
 
 # --- Phase 2: Collect Listening Ports & Process Table ---
 declare -A SSHD_PORTS
@@ -211,19 +322,42 @@ load_dropbear_logs() {
 
 # --- Phase 3: Inspect Only Inbound Established SSH / Dropbear Sockets ---
 declare -A SEEN_SESSIONS
-declare -A USER_MATURE_KEYS
 declare -A USER_MATURE_COUNT
 declare -A USER_MATURE_IPS
-declare -A USER_UNKNOWN_SESSIONS
 declare -A USER_ALL_PIDS
+# identity entries: "<identity>|<active>" where active=1 means a socket for that
+# identity was seen with recent packet activity (ss -tnoi lastrcv/lastsnd).
+declare -A USER_IDENTITIES
+declare -A USER_UNMAPPED_LOOPBACK
+declare -A USER_IDENT_GROUP_OF
+declare -A USER_IDENT_DISPLAY
 
 get_user_identity_set() {
-    local user="$1" key
-    for key in "${!USER_MATURE_KEYS[@]}"; do
-        case "$key" in
-            "$user|ip|"*) echo "${key#"$user|ip|"}" ;;
-        esac
-    done | LC_ALL=C sort -u | paste -sd ',' -
+    local user="$1" key out=""
+    for key in "${!USER_IDENTITIES[@]}"; do
+        [[ "${key%%|*}" == "$user" ]] || continue
+        [ "${USER_IDENTITIES[$key]}" = "1" ] || continue
+        out="${out:+$out,}${key#*|}"
+    done
+    printf '%s' "$out"
+}
+
+# Hitung irisan dua himpunan identitas (koma-terpisah). Kosong = tidak ada bukti sama.
+identity_intersection() {
+    local a="$1" b="$2" x y out=""
+    local -a la=() lb=()
+    IFS=',' read -ra la <<< "$a"
+    IFS=',' read -ra lb <<< "$b"
+    for x in "${la[@]}"; do
+        [ -n "$x" ] || continue
+        for y in "${lb[@]}"; do
+            if [ "$x" = "$y" ]; then
+                out="${out:+$out,}$x"
+                break
+            fi
+        done
+    done
+    printf '%s' "$out"
 }
 
 add_pid_for_user() {
@@ -330,25 +464,92 @@ while read -r state _ _ local_addr remote_addr proc_info; do
         continue
     fi
 
+    # Loopback tetap tanpa mapping = atribusi tidak diketahui. Ini bukan bukti
+    # multi-device: socket lama yang belum di-reap juga terlihat seperti ini.
     if is_loopback_ip "$real_ip"; then
-        USER_UNKNOWN_SESSIONS["$user"]=$(( ${USER_UNKNOWN_SESSIONS[$user]:-0} + 1 ))
-        device_key="${user}|loop|${sock_key}"
-        display_ip="127.0.0.1:${remote_port}"
-    else
-        device_key="${user}|ip|${real_ip}"
-        display_ip="${real_ip}"
+        USER_UNMAPPED_LOOPBACK["$user"]=$(( ${USER_UNMAPPED_LOOPBACK[$user]:-0} + 1 ))
+        continue
     fi
 
-    if [ -z "${USER_MATURE_KEYS[$device_key]:-}" ]; then
-        USER_MATURE_KEYS["$device_key"]=1
-        USER_MATURE_COUNT["$user"]=$(( ${USER_MATURE_COUNT[$user]:-0} + 1 ))
-        if [ -n "${USER_MATURE_IPS[$user]:-}" ]; then
-            USER_MATURE_IPS["$user"]="${USER_MATURE_IPS[$user]}, ${display_ip}"
-        else
-            USER_MATURE_IPS["$user"]="${display_ip}"
-        fi
+    # Socket yang tidak bertukar paket selama STALE_SOCKET_IDLE_SEC adalah sisa
+    # handover BTS, bukan sesi kedua yang hidup.
+    idle_sec="${SOCKET_IDLE_SEC["${local_addr}|${remote_addr}"]:-}"
+    [[ "$idle_sec" =~ ^[0-9]+$ ]] || idle_sec=""
+    is_active_peer=1
+    if [ -n "$idle_sec" ] && [ "$idle_sec" -gt "$STALE_SOCKET_IDLE_SEC" ]; then
+        is_active_peer=0
     fi
+
+    identity=$(ip_identity "$real_ip")
+    group=$(ip_group_key "$real_ip")
+    id_key="${user}|${identity}"
+
+    if [ -z "${USER_IDENTITIES[$id_key]:-}" ]; then
+        USER_IDENTITIES["$id_key"]="$is_active_peer"
+    elif [ "$is_active_peer" = "1" ]; then
+        USER_IDENTITIES["$id_key"]=1
+    fi
+    USER_IDENT_GROUP_OF["$id_key"]="$group"
+    USER_IDENT_DISPLAY["$id_key"]="$real_ip"
 done < <(ss -H -tnp 2>/dev/null)
+
+# --- Phase 3b: Collapse CGNAT /16 rotation, keep genuinely concurrent peers ---
+# Per user, identities are grouped by carrier /16 (IPv4) or /64 (IPv6).
+# A group counts as max(1, active_peers): one live peer means the extra
+# identities are stale sockets from tower handover, not extra devices.
+declare -A GROUP_ACTIVE
+declare -A GROUP_TOTAL
+for id_key in "${!USER_IDENTITIES[@]}"; do
+    _u="${id_key%%|*}"
+    _gkey="${_u}|${USER_IDENT_GROUP_OF[$id_key]:-}"
+    GROUP_TOTAL["$_gkey"]=$(( ${GROUP_TOTAL[$_gkey]:-0} + 1 ))
+    if [ "${USER_IDENTITIES[$id_key]}" = "1" ]; then
+        GROUP_ACTIVE["$_gkey"]=$(( ${GROUP_ACTIVE[$_gkey]:-0} + 1 ))
+    fi
+done
+
+declare -A USER_V4_DEVICES
+declare -A USER_V6_DEVICES
+for id_key in "${!USER_IDENTITIES[@]}"; do
+    _u="${id_key%%|*}"
+    _grp="${USER_IDENT_GROUP_OF[$id_key]:-}"
+    _gkey="${_u}|${_grp}"
+    _active="${GROUP_ACTIVE[$_gkey]:-0}"
+    # Nilai grup = jumlah peer yang benar-benar aktif. Nol berarti semua socket
+    # di grup itu sudah mati (sisa handover): tetap dihitung satu perangkat,
+    # supaya user tidak lenyap dari perhitungan.
+    [ "$_active" -gt 0 ] && _group_val="$_active" || _group_val=1
+    if [[ "$_grp" == v4:* ]]; then
+        USER_V4_DEVICES["$_u|$_grp"]="$_group_val"
+    else
+        USER_V6_DEVICES["$_u|$_grp"]="$_group_val"
+    fi
+done
+
+for _u in $(printf '%s\n' "${!USER_IDENTITIES[@]}" | cut -d'|' -f1 | LC_ALL=C sort -u); do
+    v4=0
+    for _k in "${!USER_V4_DEVICES[@]}"; do
+        [[ "${_k%%|*}" == "$_u" ]] || continue
+        v4=$(( v4 + ${USER_V4_DEVICES[$_k]} ))
+    done
+    v6=0
+    for _k in "${!USER_V6_DEVICES[@]}"; do
+        [[ "${_k%%|*}" == "$_u" ]] || continue
+        v6=$(( v6 + ${USER_V6_DEVICES[$_k]} ))
+    done
+    # Satu perangkat dual-stack tampil sebagai IPv4 dan IPv6: pakai nilai
+    # terbesar, bukan penjumlahan.
+    [ "$v4" -ge "$v6" ] && effective="$v4" || effective="$v6"
+    USER_MATURE_COUNT["$_u"]="$effective"
+
+    _disp=""
+    for id_key in "${!USER_IDENTITIES[@]}"; do
+        [[ "${id_key%%|*}" == "$_u" ]] || continue
+        _d="${USER_IDENT_DISPLAY[$id_key]:-$_u}"
+        [ -n "$_disp" ] && _disp="$_disp, $_d" || _disp="$_d"
+    done
+    USER_MATURE_IPS["$_u"]="$_disp"
+done
 
 # --- Phase 4: Clear stale warnings for users back within limit ---
 for wf in "$RUN_LOCK_DIR"/*.warn; do
@@ -393,13 +594,24 @@ for user in "${!USER_MATURE_COUNT[@]}"; do
 
         date_log=$(format_ts "$now_epoch")
         ips_str="${USER_MATURE_IPS[$user]:-unknown}"
+        id_set=$(get_user_identity_set "$user")
 
         warn_ts=""
+        warn_ids=""
         if [ -r "$warn_file" ]; then
-            warn_ts=$(awk 'NF{print $1; exit}' "$warn_file" 2>/dev/null)
+            read -r warn_ts warn_ids < <(awk 'NF{print $1, $2; exit}' "$warn_file" 2>/dev/null)
         fi
 
         if [[ "$warn_ts" =~ ^[0-9]+$ ]] && [ "$now_epoch" -gt "$warn_ts" ] && [ "$((now_epoch - warn_ts))" -le "$WARN_TTL_SEC" ]; then
+            # Strike 2 hanya sah kalau identitas yang sama masih ada. Kalau himpunan
+            # IP berubah total, ini koneksi baru, bukan pelanggaran yang bertahan.
+            shared_ids=$(identity_intersection "${warn_ids:-}" "$id_set")
+            if [ -z "$shared_ids" ]; then
+                rm -f "$warn_file"
+                echo "$now_epoch $id_set" > "$warn_file"
+                echo "$date_log - $user - $count IPs (Limit: $limit) - WARN ($ips_str) [identitas berubah, strike direset]" >> "$LOG_FILE"
+                continue
+            fi
             # Strike 2: Persistent multi-login -> LOCK & KILL
             rm -f "$warn_file"
             echo "$date_log - $user - $count IPs (Limit: $limit) - LOCKED ($ips_str)" >> "$LOG_FILE"
@@ -433,7 +645,7 @@ for user in "${!USER_MATURE_COUNT[@]}"; do
             fi
         else
             # Strike 1: Record warning only, let user stay connected until next 5m check
-            echo "$now_epoch" > "$warn_file"
+            echo "$now_epoch $id_set" > "$warn_file"
             echo "$date_log - $user - $count IPs (Limit: $limit) - WARN ($ips_str)" >> "$LOG_FILE"
         fi
     fi
