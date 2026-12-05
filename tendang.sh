@@ -515,10 +515,10 @@ for id_key in "${!USER_IDENTITIES[@]}"; do
     _grp="${USER_IDENT_GROUP_OF[$id_key]:-}"
     _gkey="${_u}|${_grp}"
     _active="${GROUP_ACTIVE[$_gkey]:-0}"
-    # Nilai grup = jumlah peer yang benar-benar aktif. Nol berarti semua socket
-    # di grup itu sudah mati (sisa handover): tetap dihitung satu perangkat,
-    # supaya user tidak lenyap dari perhitungan.
-    [ "$_active" -gt 0 ] && _group_val="$_active" || _group_val=1
+    # Nilai grup = jumlah peer yang benar-benar aktif. Grup yang seluruh
+    # socket-nya idle (sisa handover) tidak menambah device; kalau semua grup
+    # idle, user tetap dihitung satu perangkat di akhir loop.
+    _group_val="$_active"
     if [[ "$_grp" == v4:* ]]; then
         USER_V4_DEVICES["$_u|$_grp"]="$_group_val"
     else
@@ -540,6 +540,8 @@ for _u in $(printf '%s\n' "${!USER_IDENTITIES[@]}" | cut -d'|' -f1 | LC_ALL=C so
     # Satu perangkat dual-stack tampil sebagai IPv4 dan IPv6: pakai nilai
     # terbesar, bukan penjumlahan.
     [ "$v4" -ge "$v6" ] && effective="$v4" || effective="$v6"
+    # User dengan sesi yang semuanya sudah idle tetap satu perangkat, bukan nol.
+    [ "$effective" -gt 0 ] || effective=1
     USER_MATURE_COUNT["$_u"]="$effective"
 
     _disp=""

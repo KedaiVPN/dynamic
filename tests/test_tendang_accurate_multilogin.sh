@@ -260,11 +260,13 @@ cek_script="$TMP/run_cek.sh"
 awk '/^function cek\(\)/,/^}/' "$REPO_ROOT/menu-ssh.sh" > "$cek_script"
 sed -i 's/^menu$/true/' "$cek_script"
 sed -i 's/^read -n 1.*$/true/' "$cek_script"
-cek_out=$(PATH="$TMP/bin:$PATH" bash -c "source '$cek_script'; cek")
-grep -qE '^slowuser[[:space:]]+\| .*UNKNOWN \(1 sesi loopback\)' <<< "$cek_out" || { echo "FAIL: slowuser harus tampil sebagai UNKNOWN, bukan IP palsu"; echo "$cek_out"; exit 1; }
-grep -qE '^wsuser[[:space:]]+\| 182\.1\.2\.3$' <<< "$cek_out" || { echo "FAIL: wsuser real IP missing in cek()"; echo "$cek_out"; exit 1; }
-grep -qE '^dropuser[[:space:]]+\| .*UNKNOWN \(1 sesi loopback\)' <<< "$cek_out" || { echo "FAIL: dropuser harus tampil sebagai UNKNOWN"; echo "$cek_out"; exit 1; }
-! grep -qE '^root[[:space:]]+\|' <<< "$cek_out" || { echo "FAIL: root should not appear in cek()"; echo "$cek_out"; exit 1; }
+cek_out=$(PATH="$TMP/bin:$PATH" RUN_LOCK_DIR="$TMP/run" ACTIVE_MAPPING_DIR="$TMP/active-none" bash -c "source '$cek_script'; cek" 2>/dev/null)
+cek_plain=$(printf '%s' "$cek_out" | sed 's/\x1b\[[0-9;]*m//g')
+grep -qE '^ slowuser[[:space:]]+\|.*UNKNOWN' <<< "$cek_plain" || { echo "FAIL: slowuser harus tampil sebagai UNKNOWN, bukan IP palsu"; echo "$cek_plain"; exit 1; }
+grep -qE '^ wsuser[[:space:]]+\|.*1 ' <<< "$cek_plain" && grep -q '182\.1\.2\.3' <<< "$cek_plain" || { echo "FAIL: wsuser real IP missing in cek()"; echo "$cek_plain"; exit 1; }
+grep -qE '^ dropuser[[:space:]]+\|.*UNKNOWN' <<< "$cek_plain" || { echo "FAIL: dropuser harus tampil sebagai UNKNOWN"; echo "$cek_plain"; exit 1; }
+! grep -qE '^ root[[:space:]]+\|' <<< "$cek_plain" || { echo "FAIL: root should not appear in cek()"; echo "$cek_plain"; exit 1; }
+! grep -qE '\\033|\^\[\[' <<< "$cek_out" || { echo "FAIL: escape ANSI tercetak mentah di cek()"; echo "$cek_out"; exit 1; }
 
 # --- Scenario 8: Post-unlock natural 2-strike (WARN first at next 5m scan, LOCK on following 5m scan) + transient warn clear ---
 : > "$TMP/actions.log"

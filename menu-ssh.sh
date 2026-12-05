@@ -251,15 +251,29 @@ menu
 }
 function cek(){
 clear && printf '\033[3J'
-echo -e "${BIRed} ╔══════════════════════════════════════════════════════════╗${NC}"
-echo -e "${BIRed} ║                     ${BIWhite}${UWhite}> USER SSH LOGIN <${NC}                     ${BIRed}║${NC}"
-echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}"
-printf " ${BIYellow}%-15s | %s${NC}\n" "Username" "IP Address"
-echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}"
+
+# Warna global didefinisikan sebagai literal '\033[...' dan hanya benar kalau
+# dipakai di format string printf / echo -e. Blok ini memakai printf '%s' dengan
+# warna sebagai argumen, jadi butuh escape nyata.
+local -r BIWhite=$'\033[1;97m'
+local -r BIRed=$'\033[1;91m'
+local -r BIGreen=$'\033[1;92m'
+local -r BIYellow=$'\033[1;93m'
+local -r UWhite=$'\033[4;37m'
+local -r NC=$'\033[0m'
+local -r Dim=$'\033[0;37m'
+
+_ssh_ui_box_header "USER SSH LOGIN"
 
 # --- Logic: Inbound SSH/Dropbear Sockets + Process Owner + WS Real-IP Map ---
 local ws_log_file="${WS_LOG_FILE:-/var/log/ws-stunnel.log}"
 local dropbear_journal_lines="${DROPBEAR_JOURNAL_LINES:-5000}"
+local watch_window="${SSH_CHECK_WINDOW_SEC:-300}"
+local min_age="${MIN_SESSION_AGE_SEC:-75}"
+local limit_file="${LIMIT_FILE:-/etc/ssh/limit-user.conf}"
+local default_limit="${DEFAULT_LIMIT:-1}"
+local active_sock_idle="${STALE_SOCKET_IDLE_SEC:-90}"
+local active_mapping_dir="${ACTIVE_MAPPING_DIR:-/run/ws-stunnel/active}"
 
     _cek_norm_ip() {
         local ip="$1"
@@ -274,18 +288,96 @@ local dropbear_journal_lines="${DROPBEAR_JOURNAL_LINES:-5000}"
         [[ "$ip" == "127.0.0.1" || "$ip" == "::1" || "$ip" == "::ffff:127.0.0.1" ]]
     }
 
-# 1. Build WS Map (Local Port -> Real IP, handling CONNECT & DISCONNECT)
-local -A PORT_TO_REAL_IP=()
-if [ -f "$ws_log_file" ]; then
-    while IFS="|" read -r ts action port ip; do
-        [ -n "$port" ] || continue
-        if [ "$action" == "CONNECT" ] && [ -n "$ip" ]; then
-            PORT_TO_REAL_IP["$port"]=$(_cek_norm_ip "$ip")
-        elif [ "$action" == "DISCONNECT" ]; then
-            unset 'PORT_TO_REAL_IP[$port]'
+    _cek_is_ipv4_literal() { [[ "$1" == *.* && "$1" != *:* ]]; }
+
+    # Prefix /64 kanonik, sejalan dengan tendang.sh
+    _cek_ipv6_prefix64() {
+        local ip="$1" head tail fill i out
+        local -a h=() g=() p=()
+        ip="${ip%%\%*}"
+        ip="${ip,,}"
+        if [[ "$ip" == *"::"* ]]; then
+            head="${ip%%::*}"
+            tail="${ip#*::}"
+            [[ -n "$head" ]] && IFS=':' read -ra h <<< "$head"
+            [[ -n "$tail" ]] && IFS=':' read -ra g <<< "$tail"
+            fill=$(( 8 - ${#h[@]} - ${#g[@]} ))
+            out=""
+            for ((i=0; i<${#h[@]}; i++)); do out+="${h[i]:-0}:"; done
+            for ((i=0; i<fill; i++)); do out+="0:"; done
+            for ((i=0; i<${#g[@]}; i++)); do out+="${g[i]:-0}:"; done
+            ip="${out%:}"
         fi
-    done < "$ws_log_file"
+        IFS=':' read -ra p <<< "$ip"
+        printf '%x:%x:%x:%x::/64' \
+            "$((16#${p[0]:-0}))" "$((16#${p[1]:-0}))" \
+            "$((16#${p[2]:-0}))" "$((16#${p[3]:-0}))"
+    }
+
+    _cek_identity() {
+        if _cek_is_ipv4_literal "$1"; then printf '%s' "$1"; else _cek_ipv6_prefix64 "$1"; fi
+    }
+
+    _cek_group_key() {
+        if _cek_is_ipv4_literal "$1"; then
+            local -a o=()
+            IFS='.' read -ra o <<< "$1"
+            printf 'v4:%s.%s' "${o[0]:-0}" "${o[1]:-0}"
+        else
+            printf 'v6:%s' "$(_cek_ipv6_prefix64 "$1")"
+        fi
+    }
+
+# 1. Build WS Map (mapping file primary, log fallback)
+local -A PORT_TO_REAL_IP=()
+local mapping_used=0
+if [ -d "$active_mapping_dir" ]; then
+    for _mf in "$active_mapping_dir"/*; do
+        [ -e "$_mf" ] || continue
+        _mname="${_mf##*/}"
+        [[ "$_mname" =~ ^([0-9]+)-([0-9]+)-([a-f0-9]{32})$ ]] || continue
+        _mbp="${BASH_REMATCH[1]}"
+        _msp="${BASH_REMATCH[2]}"
+        _mtok="${BASH_REMATCH[3]}"
+        IFS='|' read -r _tok _mip < "$_mf" || continue
+        [[ "$_tok" == "$_mtok" && -n "$_mip" ]] || continue
+        _mip=$(_cek_norm_ip "$_mip")
+        _cek_is_loopback "$_mip" && continue
+        PORT_TO_REAL_IP["$_msp"]="$_mip"
+        mapping_used=$((mapping_used + 1))
+    done
 fi
+local ws_source="MAPPING"
+if [ "$mapping_used" -eq 0 ]; then
+    ws_source="LOG"
+    if [ -f "$ws_log_file" ]; then
+        while IFS="|" read -r ts action port ip; do
+            [ -n "$port" ] || continue
+            if [ "$action" == "CONNECT" ] && [ -n "$ip" ]; then
+                PORT_TO_REAL_IP["$port"]=$(_cek_norm_ip "$ip")
+            elif [ "$action" == "DISCONNECT" ]; then
+                unset 'PORT_TO_REAL_IP[$port]'
+            fi
+        done < "$ws_log_file"
+    fi
+fi
+
+# 1b. Socket idle age (ss -tnoi) supaya socket mati tidak dihitung sesi
+local -A SOCKET_IDLE_SEC=()
+local _last_key=""
+while IFS= read -r _line; do
+    if [[ "$_line" =~ ^ESTAB[[:space:]]+[0-9]+[[:space:]]+[0-9]+[[:space:]]+([^[:space:]]+)[[:space:]]+([^[:space:]]+) ]]; then
+        _last_key="${BASH_REMATCH[1]}|${BASH_REMATCH[2]}"
+        continue
+    fi
+    [ -n "$_last_key" ] || continue
+    if [[ "$_line" =~ lastrcv:([0-9]+) ]]; then
+        SOCKET_IDLE_SEC["$_last_key"]="${BASH_REMATCH[1]}"
+        _last_key=""
+    elif [[ "$_line" =~ lastsnd:([0-9]+) ]] && [ -z "${SOCKET_IDLE_SEC[$_last_key]:-}" ]; then
+        SOCKET_IDLE_SEC["$_last_key"]="${BASH_REMATCH[1]}"
+    fi
+done < <(ss -H -tnoi 2>/dev/null)
 
 # 2. Collect Listening SSH / Dropbear Ports & Process Owners
 local -A SSHD_PORTS=()
@@ -311,15 +403,25 @@ fi
 
 local -A PS_USER=()
 local -A PS_ARGS=()
+local -A PS_ETIME=()
 local -A PRIV_TO_CHILD=()
-while read -r pid ppid owner args; do
+# Format ps bisa 5 kolom (dengan etimes) atau 4 kolom (tanpa etimes, mis. stub
+# test). Kolom ketiga dideteksi numerik untuk membedakannya.
+while read -r pid ppid f3 f4 f5; do
     [[ "$pid" =~ ^[0-9]+$ ]] || continue
+    local etime owner args
+    if [[ "$f3" =~ ^[0-9]+$ ]]; then
+        etime="$f3"; owner="$f4"; args="$f5"
+    else
+        etime=0; owner="$f3"; args="$f4${f5:+ $f5}"
+    fi
     PS_USER["$pid"]="$owner"
     PS_ARGS["$pid"]="$args"
+    PS_ETIME["$pid"]="$etime"
     if [[ "$owner" != "root" && "$owner" != "sshd" && "$args" == sshd:* ]]; then
         PRIV_TO_CHILD["$ppid"]="$pid"
     fi
-done < <(ps -eo pid=,ppid=,user:64=,args= 2>/dev/null)
+done < <(ps -eo pid=,ppid=,etimes=,user:64=,args= 2>/dev/null)
 
 local dropbear_loaded=0
 local -A DROPBEAR_KEY_TO_USER=()
@@ -344,8 +446,13 @@ local -A DROPBEAR_KEY_TO_USER=()
 
 # 3. Inspect Only Inbound Established SSH / Dropbear Sockets
 local -A SEEN_SOCKS=()
-local -a LOGIN_ENTRIES=()
-local -a UNKNOWN_ENTRIES=()
+local -A USER_IDENT=()        # "user|identity" -> 1 kalau ada peer aktif
+local -A USER_IDENT_GROUP=()  # "user|identity" -> grup /16 atau /64
+local -A USER_IDENT_SHOW=()   # "user|identity" -> alamat yang ditampilkan
+local -A USER_IDENT_IDLE=()   # "user|identity" -> detik idle (> ambang)
+local -A USER_PROTO=()
+local -A USER_UNKNOWN_N=()
+local -A USER_MAPPED_N=()
 while read -r state _ _ local_addr remote_addr proc_info; do
     [ "$state" == "ESTAB" ] || continue
     local local_port="${local_addr##*:}"
@@ -371,11 +478,13 @@ while read -r state _ _ local_addr remote_addr proc_info; do
     [ -n "$pids" ] || continue
 
     local user=""
+    local session_age=0
     if [ "$is_sshd" -eq 1 ]; then
         for p in $pids; do
             local owner="${PS_USER[$p]:-}"
             if [[ -n "$owner" && "$owner" != "root" && "$owner" != "sshd" ]]; then
                 user="$owner"
+                session_age="${PS_ETIME[$p]:-0}"
                 break
             fi
         done
@@ -384,6 +493,7 @@ while read -r state _ _ local_addr remote_addr proc_info; do
                 local child="${PRIV_TO_CHILD[$p]:-}"
                 if [ -n "$child" ]; then
                     user="${PS_USER[$child]:-}"
+                    session_age="${PS_ETIME[$child]:-${PS_ETIME[$p]:-0}}"
                     break
                 fi
             done
@@ -391,6 +501,9 @@ while read -r state _ _ local_addr remote_addr proc_info; do
     elif [ "$is_dropbear" -eq 1 ]; then
         _cek_load_dropbear
         user="${DROPBEAR_KEY_TO_USER[${remote_ip}:${remote_port}]:-}"
+        for p in $pids; do
+            [ "${PS_ETIME[$p]:-0}" != "0" ] && session_age="${PS_ETIME[$p]:-0}"
+        done
     fi
 
     [[ -n "$user" && "$user" != "root" && "$user" != "nobody" ]] || continue
@@ -404,27 +517,161 @@ while read -r state _ _ local_addr remote_addr proc_info; do
         [ -n "$mapped_ip" ] && real_ip="$mapped_ip"
     fi
 
+    # Menu ini menampilkan sesi nyata apa adanya; penilaian usia/idle milik
+    # tendang.sh. Socket lama tetap tampil supaya operator tidak buta.
     if _cek_is_loopback "$real_ip"; then
-        UNKNOWN_ENTRIES+=("$user")
+        USER_UNKNOWN_N["$user"]=$(( ${USER_UNKNOWN_N[$user]:-0} + 1 ))
         continue
     fi
 
-    LOGIN_ENTRIES+=("${user}|${real_ip}")
+    local idle_sec="${SOCKET_IDLE_SEC["${local_addr}|${remote_addr}"]:-}"
+    [[ "$idle_sec" =~ ^[0-9]+$ ]] || idle_sec=""
+
+    local ident group id_key
+    ident=$(_cek_identity "$real_ip")
+    group=$(_cek_group_key "$real_ip")
+    id_key="${user}|${ident}"
+    USER_IDENT["$id_key"]=1
+    USER_IDENT_GROUP["$id_key"]="$group"
+    USER_IDENT_SHOW["$id_key"]="$real_ip"
+    if [ -n "$idle_sec" ] && [ "$idle_sec" -gt "$active_sock_idle" ]; then
+        USER_IDENT_IDLE["$id_key"]="$idle_sec"
+    fi
+    USER_MAPPED_N["$user"]=$(( ${USER_MAPPED_N[$user]:-0} + 1 ))
+    [ -n "${USER_PROTO[$user]:-}" ] || USER_PROTO["$user"]="$([ "$is_sshd" -eq 1 ] && echo sshd || echo dropbear)"
 done < <(ss -H -tnp 2>/dev/null)
 
-if [ ${#LOGIN_ENTRIES[@]} -gt 0 ]; then
-    printf '%s\n' "${LOGIN_ENTRIES[@]}" | sort -u | while IFS="|" read -r user ip; do
-        printf "%-15s | %s\n" "$user" "$ip"
+# 4. Collapse CGNAT /16 dan hitung estimasi perangkat
+local -A GRP_DEV=()
+local -A USER_V4=()
+local -A USER_V6=()
+for id_key in "${!USER_IDENT[@]}"; do
+    local _u="${id_key%%|*}"
+    local _g="${USER_IDENT_GROUP[$id_key]:-}"
+    GRP_DEV["${_u}|${_g}"]="1"
+done
+for _gk in "${!GRP_DEV[@]}"; do
+    local _u="${_gk%%|*}"
+    local _g="${_gk#*|}"
+    local _n=()
+    for id_key in "${!USER_IDENT[@]}"; do
+        [[ "${id_key%%|*}" == "$_u" ]] || continue
+        [[ "${USER_IDENT_GROUP[$id_key]}" == "$_g" ]] || continue
+        _n+=("x")
     done
-else
-    echo -e " ${BIYellow}No active SSH user login${NC}"
-fi
+    if [[ "$_g" == v4:* ]]; then
+        USER_V4["$_u"]=$(( ${USER_V4[$_u]:-0} + 1 ))
+    else
+        USER_V6["$_u"]=$(( ${USER_V6[$_u]:-0} + 1 ))
+    fi
+done
 
-# Sesi yang IP aslinya tidak bisa dipastikan (loopback tanpa mapping ws-stunnel).
-if [ ${#UNKNOWN_ENTRIES[@]} -gt 0 ]; then
-    printf '%s\n' "${UNKNOWN_ENTRIES[@]}" | sort | uniq -c | while read -r cnt user; do
-        printf "%-15s | %s\n" "$user" "${BIYellow}UNKNOWN (${cnt} sesi loopback)${NC}"
+    # Limit per user
+    _cek_limit_of() {
+        local u="$1" v
+        v=$(awk -v user="$u" '$1==user {print $2; found=1; exit} END{if(!found) print ""}' "$limit_file" 2>/dev/null)
+        if [[ ! "$v" =~ ^[0-9]+$ ]] || [ "$v" -le 0 ]; then v="$default_limit"; fi
+        printf '%s' "$v"
+    }
+
+# 6. Status WARN dari tendang.sh
+local -A USER_WARN=()
+for _wf in "${RUN_LOCK_DIR:-/run/ssh-autokill}"/*.warn; do
+    [ -e "$_wf" ] || continue
+    local _wu
+    _wu=$(basename "$_wf" .warn)
+    local _wts
+    _wts=$(awk 'NF{print $1; exit}' "$_wf" 2>/dev/null)
+    [[ "$_wts" =~ ^[0-9]+$ ]] || continue
+    USER_WARN["$_wu"]="$_wts"
+done
+
+# --- Header ringkasan, sejajar dengan menu cek user Xray ---
+printf ' %sMode: %s%s%s | %sWS: %s%s%s | %sSesi min: %ss%s\n' \
+    "$BIWhite" "$BIYellow" "Balanced (strict-ish)" "$NC" \
+    "$BIWhite" \
+    "$([ "$ws_source" = "MAPPING" ] && printf '%s' "$BIGreen" || printf '%s' "$BIYellow")" \
+    "$ws_source" "$NC" \
+    "$BIWhite" "$min_age" "$NC"
+printf ' %s%-16s%s | %s%-9s%s | %s%s%s\n' \
+    "$BIYellow" "Username" "$NC" "$BIYellow" "Est HP" "$NC" \
+    "$BIYellow" "Pola & Status" "$NC"
+_ssh_ui_divider
+
+local _lines=0
+local _total_hp=0
+local _warn_cnt=0
+local _unknown_cnt=0
+local _over_cnt=0
+
+for _u in $(printf '%s\n' "${!USER_V4[@]}" "${!USER_V6[@]}" "${!USER_UNKNOWN_N[@]}" | sort -u); do
+    [ -n "$_u" ] || continue
+    local _v4="${USER_V4[$_u]:-0}"
+    local _v6="${USER_V6[$_u]:-0}"
+    local _dev="$_v4"
+    [ "$_v6" -gt "$_dev" ] && _dev="$_v6"
+    local _unk="${USER_UNKNOWN_N[$_u]:-0}"
+    local _lim
+    _lim=$(_cek_limit_of "$_u")
+
+    local _pola="SINGLE" _status="SAFE" _color="$BIGreen"
+    if [ "$_dev" -eq 0 ] && [ "$_unk" -gt 0 ]; then
+        _pola="LOOPBACK"
+        [ "$_unk" -ge 2 ] && _pola="LOOPBACK x${_unk}"
+        _status="UNKNOWN"
+        _color="$BIYellow"
+        _unknown_cnt=$((_unknown_cnt + 1))
+        printf ' %s%-16s%s | %s%-9s%s | %s[%s]%s %s%s%s\n' \
+            "$BIWhite" "$_u" "$NC" "$BIYellow" "- / ${_lim}" "$NC" \
+            "$BIYellow" "$_pola" "$NC" "$_color" "$_status" "$NC"
+    else
+        if [ "$_dev" -gt 1 ]; then
+            local _grp_spans=0
+            for _gk in "${!GRP_DEV[@]}"; do
+                [[ "${_gk%%|*}" == "$_u" ]] || continue
+                _grp_spans=$((_grp_spans + 1))
+            done
+            if [ "$_grp_spans" -gt 1 ]; then _pola="MULTI-NET"; else _pola="MULTI-HP"; fi
+        fi
+        if [ "$_dev" -gt "$_lim" ]; then
+            _status="OVER LIMIT"
+            _color="$BIRed"
+            _over_cnt=$((_over_cnt + 1))
+        elif [ -n "${USER_WARN[$_u]:-}" ]; then
+            _status="WARN 1/2"
+            _color="$BIRed"
+            _warn_cnt=$((_warn_cnt + 1))
+        elif [ "$_dev" -eq 1 ] && [ "$_unk" -gt 0 ]; then
+            _status="SAFE +UNK"
+            _color="$BIYellow"
+        fi
+        _total_hp=$((_total_hp + _dev))
+        printf ' %s%-16s%s | %s%-9s%s | %s[%s]%s %s%s%s\n' \
+            "$BIWhite" "$_u" "$NC" "$BIWhite" "~${_dev}/${_lim} HP" "$NC" \
+            "$BIYellow" "$_pola" "$NC" "$_color" "$_status" "$NC"
+    fi
+    _lines=$((_lines + 1))
+
+    for id_key in "${!USER_IDENT[@]}"; do
+        [[ "${id_key%%|*}" == "$_u" ]] || continue
+        local _idle="${USER_IDENT_IDLE[$id_key]:-}"
+        local _tag="LIVE" _tagcolor="$BIGreen"
+        if [ -n "$_idle" ]; then
+            _tag="IDLE ${_idle}s"
+            _tagcolor="$BIYellow"
+        fi
+        printf '   %s %-36s %s[%s]%s\n' \
+            "$Dim" "${USER_IDENT_SHOW[$id_key]}" \
+            "$_tagcolor" "$_tag" "$NC"
     done
+done
+
+if [ "$_lines" -eq 0 ]; then
+    printf ' %sNo active SSH user login%s\n' "$BIYellow" "$NC"
+else
+    _ssh_ui_divider
+    printf ' %sActive: %s akun | Est: ~%s HP | Warn: %s | Over: %s | Unknown: %s%s\n' \
+        "$BIWhite" "$_lines" "$_total_hp" "$_warn_cnt" "$_over_cnt" "$_unknown_cnt" "$NC"
 fi
 
 echo -e "${BIRed} ╚══════════════════════════════════════════════════════════╝${NC}"
