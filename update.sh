@@ -174,6 +174,52 @@ update_library_script() {
     fi
 }
 
+# Mandatory SlowDNS helpers precede every collector/provisioning dependent.
+# This never creates /etc/cron.d/tendang: operator AutoKill OFF stays OFF.
+install_slowdns_package_helpers() {
+    local stage helper
+    stage=$(mktemp -d /usr/lib/.slowdns-helpers.XXXXXX) || return 1
+    for helper in slowdns-session-lock.py slowdns-session-evidence.py slowdns-account-lock.py slowdns-account-lock.sh; do
+        if ! download_with_retry "${REPO}/${helper}?v=$(date +%s)" "$stage/$helper"; then
+            rm -rf "$stage"
+            return 1
+        fi
+        if [[ ! -s "$stage/$helper" ]]; then
+            rm -rf "$stage"
+            return 1
+        fi
+        case "$helper" in
+            *.py)
+                if ! python3 -c 'import sys; compile(open(sys.argv[1], "rb").read(), sys.argv[1], "exec")' "$stage/$helper"; then
+                    rm -rf "$stage"
+                    return 1
+                fi
+                chmod 755 "$stage/$helper" || { rm -rf "$stage"; return 1; }
+                ;;
+            *.sh)
+                if ! bash -n "$stage/$helper"; then
+                    rm -rf "$stage"
+                    return 1
+                fi
+                chmod 644 "$stage/$helper" || { rm -rf "$stage"; return 1; }
+                ;;
+        esac
+    done
+    for helper in slowdns-session-lock.py slowdns-session-evidence.py slowdns-account-lock.py slowdns-account-lock.sh; do
+        mv -f "$stage/$helper" "/usr/lib/$helper" || { rm -rf "$stage"; return 1; }
+    done
+    rmdir "$stage" || return 1
+    mkdir -p /etc/cron.d || return 1
+    cat > /etc/cron.d/slowdns-session-lock <<'SLOWDNS_CRON'
+SHELL=/bin/sh
+PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
+* * * * * root /usr/bin/python3 /usr/lib/slowdns-session-lock.py
+* * * * * root sleep 30 && /usr/bin/python3 /usr/lib/slowdns-session-lock.py
+SLOWDNS_CRON
+    chmod 644 /etc/cron.d/slowdns-session-lock || return 1
+}
+install_slowdns_package_helpers || exit 1
+
 # Install required helper before publishing any dependent menu/API files.
 update_library_script "account-expiry.sh" "/usr/lib/account-expiry.sh" || exit 1
 

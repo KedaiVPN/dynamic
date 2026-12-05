@@ -160,11 +160,23 @@ if [ -f "$STATUS_NOTIF_LIB" ]; then
     . "$STATUS_NOTIF_LIB"
 fi
 
+# SlowDNS membership is explicit; same-named ordinary accounts remain independent.
+SLOWDNS_ACCOUNT_LOCK_LIB="${SLOWDNS_ACCOUNT_LOCK_LIB:-/usr/lib/slowdns-account-lock.sh}"
+if [ -f "$SLOWDNS_ACCOUNT_LOCK_LIB" ]; then
+    . "$SLOWDNS_ACCOUNT_LOCK_LIB"
+    if ! slowdns_unlock_due "$now_epoch"; then
+        printf '%s - SlowDNS package auto-unlock deferred\n' "$(format_ts "$now_epoch")" >> "$LOG_FILE"
+    fi
+fi
+
 # --- Phase 0: Unlock any accounts whose lock duration has expired (runs every minute via cron) ---
 if [ -d "$RUN_LOCK_DIR" ]; then
     for unlock_file in "$RUN_LOCK_DIR"/*.unlock; do
         [ -e "$unlock_file" ] || continue
         locked_user=$(basename "$unlock_file" .unlock)
+        if declare -F slowdns_is_locked >/dev/null 2>&1 && slowdns_is_locked "$locked_user"; then
+            continue
+        fi
         unlock_at=$(awk 'NF{print $1; exit}' "$unlock_file" 2>/dev/null)
         if [[ "$unlock_at" =~ ^[0-9]+$ ]] && [ "$now_epoch" -ge "$unlock_at" ]; then
             if rm "$unlock_file" 2>/dev/null; then
@@ -612,6 +624,16 @@ for user in "${!USER_MATURE_COUNT[@]}"; do
                 rm -f "$warn_file"
                 echo "$now_epoch $id_set" > "$warn_file"
                 echo "$date_log - $user - $count IPs (Limit: $limit) - WARN ($ips_str) [identitas berubah, strike direset]" >> "$LOG_FILE"
+                continue
+            fi
+            # Registered SlowDNS packages must never fall through to SSH-only locking.
+            if declare -F slowdns_is_package >/dev/null 2>&1 && slowdns_is_package "$user"; then
+                if slowdns_lock_package "$user" "$((now_epoch + duration * 60))" multi_ip; then
+                    rm -f "$warn_file"
+                    echo "$date_log - $user - SlowDNS PACKAGE LOCKED (SSH/VMess/VLESS)" >> "$LOG_FILE"
+                else
+                    echo "$date_log - $user - SlowDNS PACKAGE LOCK DEFERRED" >> "$LOG_FILE"
+                fi
                 continue
             fi
             # Strike 2: Persistent multi-login -> LOCK & KILL

@@ -33,6 +33,12 @@ if [ -f /usr/local/bin/cek-lisensi ]; then
     /usr/local/bin/cek-lisensi --check-only || exit 1
 fi
 
+SLOWDNS_ACCOUNT_LOCK_LIB="${SLOWDNS_ACCOUNT_LOCK_LIB:-/usr/lib/slowdns-account-lock.sh}"
+if [[ ! -r "$SLOWDNS_ACCOUNT_LOCK_LIB" ]]; then
+    SLOWDNS_ACCOUNT_LOCK_LIB="$(dirname "${BASH_SOURCE[0]}")/slowdns-account-lock.sh"
+fi
+. "$SLOWDNS_ACCOUNT_LOCK_LIB" || exit 1
+
 # Load SlowDNS Config
 if [[ -r /usr/lib/slowdns-config.sh ]]; then
     # shellcheck disable=SC1091
@@ -115,11 +121,25 @@ now_timestamp=$(date +%s)
 expiry_seconds=$((masaaktif * 86400))
 expiry_timestamp=$((now_timestamp + expiry_seconds))
 
-# 1. Create SSH User
-useradd -e "$exp_date" -s /bin/false -M "$user" >/dev/null 2>&1
-echo -e "$pass\n$pass\n" | passwd "$user" &>/dev/null
+if [[ ! -f /etc/xray/config.json ]] ||
+   ! grep -q '#vmess$' /etc/xray/config.json ||
+   ! grep -q '#vless$' /etc/xray/config.json; then
+    echo -e "${EROR} Incomplete Xray configuration for SlowDNS package."
+    exit 1
+fi
 
-echo "$user ssh $expiry_timestamp" >> /etc/expired-users.db
+# Serialize mutation and registration with the package/Xray collector lock.
+if ! { exec 9>"${XRAY_IPLOCK_RUN_LOCK:-/run/xray-iplock.lock}"; } || ! flock -n 9; then
+    echo "SlowDNS account lifecycle is busy" >&2
+    exit 1
+fi
+export SLOWDNS_XRAY_LOCK_FD=9
+
+# 1. Create SSH User
+useradd -e "$exp_date" -s /bin/false -M "$user" >/dev/null 2>&1 || exit 1
+echo -e "$pass\n$pass\n" | passwd "$user" &>/dev/null || exit 1
+
+echo "$user ssh $expiry_timestamp" >> /etc/expired-users.db || exit 1
 
 limit_file="/etc/ssh/limit-user.conf"
 mkdir -p /etc/ssh
@@ -136,20 +156,25 @@ fi
 
 if [ -f /etc/xray/config.json ]; then
     sed -i '/#vmess$/a\#vms '"$user $exp_date"'\\\
-},{"id": "'"$uuid"'","alterId": 0,"email": "'"$user"'"' /etc/xray/config.json
+},{"id": "'"$uuid"'","alterId": 0,"email": "'"$user"'"' /etc/xray/config.json || exit 1
 
     sed -i '/#vless$/a\#vls '"$user $exp_date"'\\\
-},{"id": "'"$uuid"'","email": "'"$user"'"' /etc/xray/config.json
+},{"id": "'"$uuid"'","email": "'"$user"'"' /etc/xray/config.json || exit 1
 
-    echo "$user vmess $expiry_timestamp" >> /etc/expired-users.db
-    echo "$user vless $expiry_timestamp" >> /etc/expired-users.db
+    echo "$user vmess $expiry_timestamp" >> /etc/expired-users.db || exit 1
+    echo "$user vless $expiry_timestamp" >> /etc/expired-users.db || exit 1
 
     limit_dir="/etc/xray/limit"
     mkdir -p "$limit_dir"
-    echo "$user $uuid $exp_date 0 0" >> "${limit_dir}/vmess"
-    echo "$user $uuid $exp_date 0 0" >> "${limit_dir}/vless"
+    echo "$user $uuid $exp_date 0 0" >> "${limit_dir}/vmess" || exit 1
+    echo "$user $uuid $exp_date 0 0" >> "${limit_dir}/vless" || exit 1
 
     systemctl restart xray >/dev/null 2>&1 || true
+fi
+
+if ! slowdns_register_package "$user" "$uuid" "$expiry_timestamp" >/dev/null; then
+    echo -e "${EROR} Failed to register complete SlowDNS package."
+    exit 1
 fi
 
 # Ports info
@@ -208,5 +233,7 @@ echo -e " ${BIYellow}Path           : ${BICyan}${VLESS_WS_PATH}${NC}" | tee -a /
 echo -e " ${BIYellow}Link VLess     : ${BICyan}${vless_link}${NC}" | tee -a /etc/log-create-user.log
 echo -e "${BIRed} ╚══════════════════════════════════════════════════════════╝${NC}" | tee -a /etc/log-create-user.log
 echo "" | tee -a /etc/log-create-user.log
+exec 9>&-
+unset SLOWDNS_XRAY_LOCK_FD
 read -n 1 -s -r -p " Press any key to back on menu"
 menu

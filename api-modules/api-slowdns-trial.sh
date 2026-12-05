@@ -2,6 +2,12 @@
 # API Module: SlowDNS Trial (All-in-One: SSH + VMess + VLess)
 # Args: none
 
+SLOWDNS_ACCOUNT_LOCK_LIB="${SLOWDNS_ACCOUNT_LOCK_LIB:-/usr/lib/slowdns-account-lock.sh}"
+if [[ ! -r "$SLOWDNS_ACCOUNT_LOCK_LIB" ]]; then
+    SLOWDNS_ACCOUNT_LOCK_LIB="$(dirname "${BASH_SOURCE[0]}")/../slowdns-account-lock.sh"
+fi
+. "$SLOWDNS_ACCOUNT_LOCK_LIB" || exit 1
+
 # Load and verify SlowDNS configuration
 if [[ -r /usr/lib/slowdns-config.sh ]]; then
     # shellcheck disable=SC1091
@@ -40,11 +46,32 @@ exp_sec=$((duration_min * 60))
 exp_timestamp=$((now + exp_sec))
 sys_exp_date=$(date -d "+1 day" +"%Y-%m-%d")
 
-# 1. Create SSH User
-useradd -e "$sys_exp_date" -s /bin/false -M "$user" >/dev/null 2>&1
-echo -e "${pass}\n${pass}\n" | passwd "$user" >/dev/null 2>&1
+if [[ ! -f /etc/xray/config.json ]] ||
+   ! grep -q '#vmess$' /etc/xray/config.json ||
+   ! grep -q '#vless$' /etc/xray/config.json; then
+    echo '{"status":"error","message":"Incomplete Xray configuration for SlowDNS package"}'
+    exit 1
+fi
+if id "$user" >/dev/null 2>&1 || grep -wq "$user" /etc/xray/config.json; then
+    echo '{"status":"error","message":"User already exists (collision)"}'
+    exit 1
+fi
 
-echo "$user ssh $exp_timestamp" >> /etc/expired-users.db
+# Serialize mutation and registration with the package/Xray collector lock.
+if ! { exec 9>"${XRAY_IPLOCK_RUN_LOCK:-/run/xray-iplock.lock}"; } || ! flock -n 9; then
+    echo '{"status":"error","message":"SlowDNS account lifecycle is busy"}'
+    exit 1
+fi
+export SLOWDNS_XRAY_LOCK_FD=9
+
+# 1. Create SSH User
+if ! useradd -e "$sys_exp_date" -s /bin/false -M "$user" >/dev/null 2>&1 ||
+   ! { echo -e "${pass}\n${pass}\n" | passwd "$user" >/dev/null 2>&1; }; then
+    echo '{"status":"error","message":"Failed to create system user"}'
+    exit 1
+fi
+
+echo "$user ssh $exp_timestamp" >> /etc/expired-users.db || exit 1
 
 limit_file="/etc/ssh/limit-user.conf"
 mkdir -p /etc/ssh
@@ -61,18 +88,18 @@ vless_link=""
 
 if [ -f /etc/xray/config.json ]; then
     sed -i '/#vmess$/a\#vms '"$user $sys_exp_date"'\
-},{"id": "'"$uuid"'","alterId": 0,"email": "'"$user"'"' /etc/xray/config.json
+},{"id": "'"$uuid"'","alterId": 0,"email": "'"$user"'"' /etc/xray/config.json || exit 1
 
     sed -i '/#vless$/a\#vls '"$user $sys_exp_date"'\
-},{"id": "'"$uuid"'","email": "'"$user"'"' /etc/xray/config.json
+},{"id": "'"$uuid"'","email": "'"$user"'"' /etc/xray/config.json || exit 1
 
-    echo "$user vmess $exp_timestamp" >> /etc/expired-users.db
-    echo "$user vless $exp_timestamp" >> /etc/expired-users.db
+    echo "$user vmess $exp_timestamp" >> /etc/expired-users.db || exit 1
+    echo "$user vless $exp_timestamp" >> /etc/expired-users.db || exit 1
 
     limit_dir="/etc/xray/limit"
     mkdir -p "$limit_dir"
-    echo "$user $uuid $sys_exp_date 0 0" >> "${limit_dir}/vmess"
-    echo "$user $uuid $sys_exp_date 0 0" >> "${limit_dir}/vless"
+    echo "$user $uuid $sys_exp_date 0 0" >> "${limit_dir}/vmess" || exit 1
+    echo "$user $uuid $sys_exp_date 0 0" >> "${limit_dir}/vless" || exit 1
 
     systemctl restart xray >/dev/null 2>&1 || true
 
@@ -82,6 +109,11 @@ if [ -f /etc/xray/config.json ]; then
 
     # Generate VLess NTLS Link (port 80, non-TLS)
     vless_link="vless://${uuid}@${SLOWDNS_DOMAIN}:80?type=ws&encryption=none&security=none&host=${SLOWDNS_DOMAIN}&path=${VLESS_WS_PATH}#SLOWDNS_VLESS_${user}"
+fi
+
+if ! slowdns_register_package "$user" "$uuid" "$exp_timestamp" >/dev/null; then
+    echo '{"status":"error","message":"Failed to register complete SlowDNS package"}'
+    exit 1
 fi
 
 cat <<EOF

@@ -78,6 +78,14 @@ if [[ -r "$XRAY_AUTOLOCK_DURATION_FILE" ]]; then
 fi
 LOCK_SEC=$((DURATION_MIN * 60))
 
+SLOWDNS_ACCOUNT_LOCK_LIB="${SLOWDNS_ACCOUNT_LOCK_LIB:-/usr/lib/slowdns-account-lock.sh}"
+if [[ -f "$SLOWDNS_ACCOUNT_LOCK_LIB" ]]; then
+    . "$SLOWDNS_ACCOUNT_LOCK_LIB"
+    if ! SLOWDNS_XRAY_LOCK_FD=9 slowdns_unlock_due "$NOW_EPOCH"; then
+        printf '%s SlowDNS package auto-unlock deferred\n' "$NOW_EPOCH" >> "$XRAY_IPLOCK_LOG"
+    fi
+fi
+
 if [[ -z "$XRAY_AUTOLOCK_MODE" && -r "$XRAY_AUTOLOCK_MODE_FILE" ]]; then
     raw_mode=$(tr -d '[:space:]' < "$XRAY_AUTOLOCK_MODE_FILE" 2>/dev/null || true)
     if [[ "$raw_mode" == "balanced" || "$raw_mode" == "strict" ]]; then
@@ -170,6 +178,10 @@ for proto in vmess vless trojan; do
 
     while read -r user uuid exp unlock_epoch _; do
         [[ -n "${user:-}" && -n "${uuid:-}" && -n "${exp:-}" ]] || continue
+        if declare -F slowdns_is_locked >/dev/null 2>&1 && SLOWDNS_XRAY_LOCK_FD=9 slowdns_is_locked "$user"; then
+            echo "$user $uuid $exp $unlock_epoch" >> "$tmp_iplock"
+            continue
+        fi
         if ! [[ "${unlock_epoch:-}" =~ ^[0-9]+$ ]]; then
             unlock_epoch=0
         fi
@@ -1065,6 +1077,16 @@ if [[ -n "$ACTIONS" ]]; then
                 echo "${NOW_FMT} ${proto} ${user} warning 1/2 (ip ${ip_count}/${ip_limit}: ${ips_csv})" >> "$XRAY_IPLOCK_LOG"
                 ;;
             LOCK)
+                if [[ "$proto" == "vmess" || "$proto" == "vless" ]] && \
+                    declare -F slowdns_is_package >/dev/null 2>&1 && SLOWDNS_XRAY_LOCK_FD=9 slowdns_is_package "$user"; then
+                    if SLOWDNS_XRAY_LOCK_FD=9 slowdns_lock_package "$user" "$((NOW_EPOCH + LOCK_SEC))" multi_ip; then
+                        sed -i "/^${user} /d" "$warn_file"
+                        echo "${NOW_FMT} ${proto} ${user} SlowDNS PACKAGE LOCKED (SSH/VMess/VLESS)" >> "$XRAY_IPLOCK_LOG"
+                    else
+                        echo "${NOW_FMT} ${proto} ${user} SlowDNS PACKAGE LOCK DEFERRED" >> "$XRAY_IPLOCK_LOG"
+                    fi
+                    continue
+                fi
                 remove_user_config "$proto" "$user"
                 sed -i "/^${user} /d" "$warn_file" "$iplock_file"
                 unlock_epoch=$((NOW_EPOCH + LOCK_SEC))

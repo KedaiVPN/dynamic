@@ -31,6 +31,11 @@ fi
 echo -e "${BIRed} ╔══════════════════════════════════════════════════════════╗${NC}"
 echo -e "${BIRed} ║                ${BIWhite}${UWhite}> DELETE SLOWDNS ACCOUNT <${NC}                ${BIRed}║${NC}"
 echo -e "${BIRed} ╚══════════════════════════════════════════════════════════╝${NC}"
+SLOWDNS_ACCOUNT_LOCK_CLI="${SLOWDNS_ACCOUNT_LOCK_CLI:-/usr/lib/slowdns-account-lock.py}"
+if [[ ! -r "$SLOWDNS_ACCOUNT_LOCK_CLI" ]]; then
+    SLOWDNS_ACCOUNT_LOCK_CLI="$(dirname "${BASH_SOURCE[0]}")/slowdns-account-lock.py"
+fi
+
 read -p " Username SlowDNS to Delete : " Pengguna
 
 if [[ -z "$Pengguna" ]]; then
@@ -39,6 +44,17 @@ if [[ -z "$Pengguna" ]]; then
     menu
     exit 1
 fi
+
+if [[ ! "$Pengguna" =~ ^[a-zA-Z0-9_]{1,32}$ ]]; then
+    echo -e "${EROR} Invalid username."
+    exit 1
+fi
+# Serialize mutation and registration with the package/Xray collector lock.
+if ! { exec 9>"${XRAY_IPLOCK_RUN_LOCK:-/run/xray-iplock.lock}"; } || ! flock -n 9; then
+    echo "SlowDNS account lifecycle is busy" >&2
+    exit 1
+fi
+export SLOWDNS_XRAY_LOCK_FD=9
 
 found=0
 
@@ -55,6 +71,7 @@ if getent passwd "$Pengguna" > /dev/null 2>&1; then
         found=1
     else
         echo -e "${EROR} Gagal menghapus SSH user '$Pengguna' (masih ada di /etc/passwd)."
+        exit 1
     fi
 fi
 
@@ -75,10 +92,31 @@ if [ -f /etc/xray/config.json ]; then
 fi
 
 if [[ $found -eq 1 ]]; then
+    if getent passwd "$Pengguna" >/dev/null 2>&1; then
+        echo -e "${EROR} System user still exists."
+        exit 1
+    fi
+    sed -i "/^$Pengguna \(ssh\|vmess\|vless\) /d" /etc/expired-users.db || exit 1
+    for proto in vmess vless; do
+        for prefix in '' lock- ip- iplock- warn- lastunlock- usage-; do
+            file="/etc/xray/limit/${prefix}${proto}"
+            [[ ! -f "$file" ]] || sed -i "/^$Pengguna /d" "$file" || exit 1
+        done
+    done
+    if [[ -f /etc/xray/config.json ]] && grep -Eq "^ *#(vms|vmsg|vls|vlsg) $Pengguna " /etc/xray/config.json; then
+        echo -e "${EROR} Xray identity still exists."
+        exit 1
+    fi
+    if ! python3 "$SLOWDNS_ACCOUNT_LOCK_CLI" forget "$Pengguna" >/dev/null; then
+        echo -e "${EROR} Failed to forget deleted SlowDNS package."
+        exit 1
+    fi
     echo -e " ${BIGreen}User SlowDNS '$Pengguna' (SSH & V2Ray) successfully removed.${NC}"
 else
     echo -e " ${BIRed}Failure: User '$Pengguna' not found.${NC}"
 fi
 
+exec 9>&-
+unset SLOWDNS_XRAY_LOCK_FD
 read -n 1 -s -r -p " Press any key to back on menu"
 menu

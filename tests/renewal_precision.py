@@ -53,7 +53,12 @@ mount -t tmpfs tmpfs /tmp
 exec /bin/bash "$@"
 '''
         def run_module(module, args, extra=None):
-            env = os.environ | {'FIXTURE': tmp, 'PATH': f'{base}/bin:' + os.environ['PATH'], 'TZ': 'Asia/Jakarta', 'STATUS_NOTIF_LIB': '/nonexistent'}
+            env = os.environ | {'FIXTURE': tmp, 'PATH': f'{base}/bin:' + os.environ['PATH'], 'TZ': 'Asia/Jakarta', 'STATUS_NOTIF_LIB': '/nonexistent',
+                                'SLOWDNS_ACCOUNT_LOCK_LIB': str(ROOT / 'slowdns-account-lock.sh'),
+                                'SLOWDNS_ACCOUNT_LOCK_HELPER': str(ROOT / 'slowdns-account-lock.py'),
+                                'SLOWDNS_ACCOUNT_LOCK_CLI': str(ROOT / 'slowdns-account-lock.py'),
+                                'SLOWDNS_ACCOUNTS_DIR': str(base / 'etc/slowdns/accounts'),
+                                'SLOWDNS_LOCK_STATE_DIR': str(base / 'run/package-locks')}
             env.update(extra or {})
             # Ubuntu merged-/usr: binding /usr/lib must not hide lib dependencies.
             command = ['unshare', '-m', 'bash', '-c', runner, '_', str(ROOT / module), *map(str, args)]
@@ -85,6 +90,8 @@ exec /bin/bash "$@"
             for proto in expected_protocols:
                 actual = [r.split()[2] for r in rows if r.startswith(f'alice {proto} ')]
                 assert actual == [str(TARGET)], f'{p}: expiry lost precision: {actual}; expected {TARGET}'
+            if p == 'slowdns':
+                assert not list((base / 'etc/slowdns/accounts').glob('*.json')), 'legacy renewal must not adopt an unregistered user'
             data = json.loads(result.stdout)['data']
             assert data['expired'] == '2027-01-09'
             assert data['expired_timestamp'] == TARGET, (p, data)

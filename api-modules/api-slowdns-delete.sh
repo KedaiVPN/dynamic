@@ -2,12 +2,29 @@
 # API Module: SlowDNS Delete (All-in-One: SSH + VMess + VLess)
 # Args: user
 
+SLOWDNS_ACCOUNT_LOCK_CLI="${SLOWDNS_ACCOUNT_LOCK_CLI:-/usr/lib/slowdns-account-lock.py}"
+if [[ ! -r "$SLOWDNS_ACCOUNT_LOCK_CLI" ]]; then
+    SLOWDNS_ACCOUNT_LOCK_CLI="$(dirname "${BASH_SOURCE[0]}")/../slowdns-account-lock.py"
+fi
+
 user="$1"
 
 if [[ -z "$user" ]]; then
   echo '{"status": "error", "message": "Missing username"}'
   exit 1
 fi
+
+if [[ ! "$user" =~ ^[a-zA-Z0-9_]{1,32}$ ]]; then
+    echo '{"status":"error","message":"Invalid username"}'
+    exit 1
+fi
+
+# Serialize mutation and registration with the package/Xray collector lock.
+if ! { exec 9>"${XRAY_IPLOCK_RUN_LOCK:-/run/xray-iplock.lock}"; } || ! flock -n 9; then
+    echo '{"status":"error","message":"SlowDNS account lifecycle is busy"}'
+    exit 1
+fi
+export SLOWDNS_XRAY_LOCK_FD=9
 
 if ! id "$user" >/dev/null 2>&1; then
   echo '{"status": "error", "message": "User does not exist"}'
@@ -31,7 +48,9 @@ rm -f "/tmp/lock-$user" "/run/ssh-autokill/$user.unlock" "/run/ssh-autokill/$use
 # 3. Remove Xray VMess & VLess client blocks (same markers as terminal del-slowdns.sh)
 if [ -f /etc/xray/config.json ]; then
     sed -i "/^ *#vms $user /,/^ *},{/d" /etc/xray/config.json
-    sed -i "/^ *#vls $user /,/^ *},{/d" /etc/xray/config.json
+    sed -i "/^ *#vls $user /,/^ *},{/d" /etc/xray/config.json || exit 1
+    sed -i "/^ *#vmsg $user /,/^ *},{/d" /etc/xray/config.json || exit 1
+    sed -i "/^ *#vlsg $user /,/^ *},{/d" /etc/xray/config.json || exit 1
 
     sed -i "/^$user vmess /d" /etc/expired-users.db
     sed -i "/^$user vless /d" /etc/expired-users.db
@@ -39,6 +58,29 @@ if [ -f /etc/xray/config.json ]; then
     sed -i "/^$user /d" "/etc/xray/limit/vless" "/etc/xray/limit/lock-vless" "/etc/xray/limit/ip-vless" "/etc/xray/limit/iplock-vless" "/etc/xray/limit/warn-vless" "/etc/xray/limit/lastunlock-vless" "/etc/xray/limit/usage-vless" 2>/dev/null || true
 
     systemctl restart xray >/dev/null 2>&1 || true
+fi
+
+# Verify deletion before discarding identity and pending package restoration.
+if id "$user" >/dev/null 2>&1; then
+    echo '{"status":"error","message":"System user still exists"}'
+    exit 1
+fi
+sed -i "/^$user \(ssh\|vmess\|vless\) /d" /etc/expired-users.db || exit 1
+for proto in vmess vless; do
+    for prefix in '' lock- ip- iplock- warn- lastunlock- usage-; do
+        file="/etc/xray/limit/${prefix}${proto}"
+        [[ ! -f "$file" ]] || sed -i "/^$user /d" "$file" || exit 1
+    done
+    for marker in vms vmsg vls vlsg; do
+        if [[ -f /etc/xray/config.json ]] && grep -Eq "^ *#$marker $user " /etc/xray/config.json; then
+            echo '{"status":"error","message":"Xray identity still exists"}'
+            exit 1
+        fi
+    done
+ done
+if ! python3 "$SLOWDNS_ACCOUNT_LOCK_CLI" forget "$user" >/dev/null; then
+    echo '{"status":"error","message":"Failed to forget deleted SlowDNS package"}'
+    exit 1
 fi
 
 cat <<EOF
