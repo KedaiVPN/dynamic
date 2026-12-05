@@ -478,13 +478,14 @@ def norm_ip_info(addr):
     if ip_obj.version == 4:
         ip_str = str(ip_obj)
         net24 = str(ipaddress.ip_network(f"{ip_str}/24", strict=False))
-        return (ip_str, 4, net24, ip_str)
+        net16 = str(ipaddress.ip_network(f"{ip_str}/16", strict=False))
+        return (ip_str, 4, net24, ip_str, net16)
     ip_str = str(ip_obj)
     net64 = str(ipaddress.ip_network(f"{ip_str}/64", strict=False))
-    return (net64, 6, net64, ip_str)
+    return (net64, 6, net64, ip_str, net64)
 
 def merge_record(bucket, info, ts, is_live):
-    ip_id, fam, sub, disp = info
+    ip_id, fam, sub, disp, sub16 = info
     rec = bucket.get(ip_id)
     if rec is None:
         bucket[ip_id] = {
@@ -493,6 +494,7 @@ def merge_record(bucket, info, ts, is_live):
             "last_ts": ts,
             "family": fam,
             "subnet": sub,
+            "subnet16": sub16,
             "display_ips": {disp},
             "is_live": is_live,
         }
@@ -505,27 +507,31 @@ def merge_record(bucket, info, ts, is_live):
         rec["display_ips"].add(disp)
         if is_live:
             rec["is_live"] = True
+        if "subnet16" not in rec:
+            rec["subnet16"] = sub16
 
 def evaluate_identities(ip_dict):
     if not ip_dict:
         return 0, 0, 0
     if detect_mode == "balanced":
-        by_subnet24 = {}
+        by_subnet16 = {}
         final_map = {}
         for ip_id, rec in ip_dict.items():
             if rec["family"] == 4:
-                by_subnet24.setdefault(rec["subnet"], []).append((ip_id, rec))
+                by_subnet16.setdefault(rec.get("subnet16", rec["subnet"]), []).append((ip_id, rec))
             else:
                 final_map[ip_id] = rec
-        for subnet, items in by_subnet24.items():
+        for subnet16, items in by_subnet16.items():
             if len(items) == 1:
                 ip_id, rec = items[0]
                 final_map[ip_id] = rec
                 continue
+            same_subnet24 = len({rec["subnet"] for _, rec in items}) == 1
+            grace_sec = 5 if same_subnet24 else 20
             events = []
             for _, rec in items:
                 events.append((rec["first_ts"], 1))
-                events.append((rec["last_ts"] + 5, -1))
+                events.append((rec["last_ts"] + grace_sec, -1))
             events.sort(key=lambda x: (x[0], x[1]))
             cur = 0
             max_conc = 0
@@ -536,7 +542,15 @@ def evaluate_identities(ip_dict):
             if max_conc <= 1:
                 items_sorted = sorted(items, key=lambda kv: (kv[1]["last_ts"], kv[0]))
                 rep_ip, rep_rec = items_sorted[-1]
-                final_map[rep_ip] = rep_rec
+                merged = dict(rep_rec)
+                merged["display_ips"] = set(rep_rec["display_ips"])
+                merged["first_ts"] = min(r["first_ts"] for _, r in items)
+                merged["hits"] = sum(r["hits"] for _, r in items)
+                for _, r in items:
+                    merged["display_ips"].update(r["display_ips"])
+                if any(r.get("is_live", False) for _, r in items):
+                    merged["is_live"] = True
+                final_map[rep_ip] = merged
             else:
                 for ip_id, rec in items:
                     final_map[ip_id] = rec
@@ -655,7 +669,12 @@ multi_net_users = 0
 for email in active_users:
     live_dict = live_by_user.get(email, {})
     log_dict = log_by_user.get(email, {})
-    eval_dict = live_dict if live_dict else log_dict
+    # Live membership is authoritative for a peer, but the log window still
+    # carries handover traces. Evaluate both so a sequential /16 rotation is
+    # collapsed instead of being reported as a second device.
+    eval_dict = {ip_id: dict(rec) for ip_id, rec in log_dict.items()}
+    for ip_id, rec in live_dict.items():
+        eval_dict[ip_id] = dict(rec)
 
     est_hp, _, _ = evaluate_identities(eval_dict)
     ip_limit = resolve_ip_limit(email)
@@ -663,20 +682,36 @@ for email in active_users:
     live_disp = {}
     for rec in live_dict.values():
         for disp in rec["display_ips"]:
-            live_disp[disp] = (rec["family"], rec["subnet"])
+            live_disp[disp] = rec["family"]
 
     log_disp = {}
     for rec in log_dict.values():
         for disp in rec["display_ips"]:
             if disp not in live_disp:
-                log_disp[disp] = (rec["family"], rec["subnet"])
+                log_disp[disp] = rec["family"]
 
     all_disp = {}
     all_disp.update(live_disp)
     all_disp.update(log_disp)
 
-    v4_subs = {sub for fam, sub in all_disp.values() if fam == 4}
-    v6_subs = {sub for fam, sub in all_disp.values() if fam == 6}
+    # Derive subnets from each displayed address. Collapsed records carry only
+    # the representative's subnet, so reading rec["subnet"] under-reports the
+    # real span (a /16 handover would look like a single /24).
+    def subnet_of(addr, prefix):
+        try:
+            return str(ipaddress.ip_network(f"{addr}/{prefix}", strict=False))
+        except ValueError:
+            return ""
+
+    v4_subs = set()
+    v4_subs16 = set()
+    v6_subs = set()
+    for disp, fam in all_disp.items():
+        if fam == 4:
+            v4_subs.add(subnet_of(disp, 24))
+            v4_subs16.add(subnet_of(disp, 16))
+        elif fam == 6:
+            v6_subs.add(subnet_of(disp, 64))
     total_ips = len(all_disp)
 
     if total_ips == 1:
@@ -692,8 +727,8 @@ for email in active_users:
             pattern = "DUAL-STACK"
         elif v6_subs and not v4_subs:
             pattern = "IPv6 /64"
-        elif len(v4_subs) == 1 and not v6_subs:
-            pattern = "CGNAT /24"
+        elif v4_subs and len(v4_subs16) == 1 and not v6_subs:
+            pattern = "CGNAT /24" if len(v4_subs) == 1 else "CGNAT /16"
         elif live_disp and log_disp:
             pattern = "LIVE+LOG"
         else:
