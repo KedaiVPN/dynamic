@@ -30,6 +30,7 @@ LIMIT_FILE="${LIMIT_FILE:-/etc/ssh/limit-user.conf}"
 DURATION_FILE="${DURATION_FILE:-/etc/ssh/autokill-duration.conf}"
 LOG_FILE="${LOG_FILE:-/root/log-limit.txt}"
 WS_LOG_FILE="${WS_LOG_FILE:-/var/log/ws-stunnel.log}"
+ACTIVE_MAPPING_DIR="${ACTIVE_MAPPING_DIR:-/run/ws-stunnel/active}"
 RUN_LOCK_DIR="${RUN_LOCK_DIR:-/run/ssh-autokill}"
 LASTSCAN_FILE="${LASTSCAN_FILE:-$RUN_LOCK_DIR/lastscan}"
 DROPBEAR_JOURNAL_LINES="${DROPBEAR_JOURNAL_LINES:-5000}"
@@ -122,17 +123,22 @@ if [ -r "$LASTSCAN_FILE" ]; then
 fi
 printf '%s\n' "$now_epoch" > "$LASTSCAN_FILE"
 
-# --- Phase 1: Build WS-Tunnel Real IP Map (handles CONNECT & DISCONNECT) ---
-declare -A PORT_TO_REAL_IP
-if [ -f "$WS_LOG_FILE" ]; then
-    while IFS="|" read -r ts action port ip; do
-        [ -n "$port" ] || continue
-        if [ "$action" == "CONNECT" ] && [ -n "$ip" ]; then
-            PORT_TO_REAL_IP["$port"]=$(normalize_ip "$ip")
-        elif [ "$action" == "DISCONNECT" ]; then
-            unset 'PORT_TO_REAL_IP[$port]'
-        fi
-    done < "$WS_LOG_FILE"
+# Read live WS tunnel mappings keyed by the backend listener and proxy source port.
+ACTIVE_MAPPING_DIR="${ACTIVE_MAPPING_DIR:-/run/ws-stunnel/active}"
+declare -A ACTIVE_SOCKET_TO_REAL_IP
+if [ -d "$ACTIVE_MAPPING_DIR" ]; then
+    while IFS= read -r -d '' mapping_file; do
+        mapping_name="${mapping_file##*/}"
+        [[ "$mapping_name" =~ ^([0-9]+)-([0-9]+)-([a-f0-9]{32})$ ]] || continue
+        backend_port="${BASH_REMATCH[1]}"
+        source_port="${BASH_REMATCH[2]}"
+        expected_token="${BASH_REMATCH[3]}"
+        IFS='|' read -r mapping_token mapped_ip < "$mapping_file" || continue
+        [[ "$mapping_token" == "$expected_token" && -n "$mapped_ip" ]] || continue
+        mapped_ip=$(normalize_ip "$mapped_ip")
+        is_loopback_ip "$mapped_ip" && continue
+        ACTIVE_SOCKET_TO_REAL_IP["${backend_port}|${source_port}"]="$mapped_ip"
+    done < <(find "$ACTIVE_MAPPING_DIR" -maxdepth 1 -type f -print0 2>/dev/null)
 fi
 
 # --- Phase 2: Collect Listening Ports & Process Table ---
@@ -208,7 +214,17 @@ declare -A SEEN_SESSIONS
 declare -A USER_MATURE_KEYS
 declare -A USER_MATURE_COUNT
 declare -A USER_MATURE_IPS
+declare -A USER_UNKNOWN_SESSIONS
 declare -A USER_ALL_PIDS
+
+get_user_identity_set() {
+    local user="$1" key
+    for key in "${!USER_MATURE_KEYS[@]}"; do
+        case "$key" in
+            "$user|ip|"*) echo "${key#"$user|ip|"}" ;;
+        esac
+    done | LC_ALL=C sort -u | paste -sd ',' -
+}
 
 add_pid_for_user() {
     local u="$1"
@@ -299,7 +315,10 @@ while read -r state _ _ local_addr remote_addr proc_info; do
 
     real_ip="$remote_ip"
     if is_loopback_ip "$remote_ip"; then
-        mapped_ip="${PORT_TO_REAL_IP[$remote_port]:-}"
+        mapped_ip="${ACTIVE_SOCKET_TO_REAL_IP["${local_port}|${remote_port}"]:-}"
+        if [ -z "$mapped_ip" ]; then
+            mapped_ip="${PORT_TO_REAL_IP[$remote_port]:-}"
+        fi
         if [ -n "$mapped_ip" ]; then
             real_ip="$mapped_ip"
         fi
@@ -312,6 +331,7 @@ while read -r state _ _ local_addr remote_addr proc_info; do
     fi
 
     if is_loopback_ip "$real_ip"; then
+        USER_UNKNOWN_SESSIONS["$user"]=$(( ${USER_UNKNOWN_SESSIONS[$user]:-0} + 1 ))
         device_key="${user}|loop|${sock_key}"
         display_ip="127.0.0.1:${remote_port}"
     else
