@@ -436,11 +436,14 @@ def norm_ip_info(addr):
     if ip_obj.version == 4:
         ip_str = str(ip_obj)
         net24 = str(ipaddress.ip_network(f"{ip_str}/24", strict=False))
-        return (ip_str, 4, net24)
+        net16 = str(ipaddress.ip_network(f"{ip_str}/16", strict=False))
+        return (ip_str, 4, net24, net16)
     net64 = str(ipaddress.ip_network(f"{ip_obj}/64", strict=False))
-    return (net64, 6, net64)
+    return (net64, 6, net64, net64)
 
-def merge_ip_record(bucket, ip_id, family, subnet, ts, hits=1, is_live=False):
+def merge_ip_record(bucket, ip_id, family, subnet, ts, hits=1, is_live=False, subnet16=None):
+    if subnet16 is None:
+        subnet16 = subnet
     rec = bucket.get(ip_id)
     if rec is None:
         bucket[ip_id] = {
@@ -449,6 +452,7 @@ def merge_ip_record(bucket, ip_id, family, subnet, ts, hits=1, is_live=False):
             "last_ts": ts,
             "family": family,
             "subnet": subnet,
+            "subnet16": subnet16,
             "is_live": is_live,
         }
     else:
@@ -459,6 +463,8 @@ def merge_ip_record(bucket, ip_id, family, subnet, ts, hits=1, is_live=False):
             rec["last_ts"] = ts
         if is_live:
             rec["is_live"] = True
+        if "subnet16" not in rec:
+            rec["subnet16"] = subnet16
 
 def evaluate_identities(ip_dict, apply_min_hits=True):
     filtered = {}
@@ -472,24 +478,30 @@ def evaluate_identities(ip_dict, apply_min_hits=True):
         return 0, [], {}
 
     if detect_mode == "balanced":
-        # Collapse non-overlapping IPv4 rotations inside the same /24 CGNAT gateway
-        by_subnet24 = {}
+        # Group IPv4 records:
+        # First group by subnet16 (same ISP network allocation, e.g. Telkomsel/XL/Indosat /16)
+        by_subnet16 = {}
         final_map = {}
         for ip_id, rec in filtered.items():
             if rec["family"] == 4:
-                by_subnet24.setdefault(rec["subnet"], []).append((ip_id, rec))
+                by_subnet16.setdefault(rec.get("subnet16", rec["subnet"]), []).append((ip_id, rec))
             else:
                 final_map[ip_id] = rec
 
-        for subnet, items in by_subnet24.items():
+        for subnet16, items in by_subnet16.items():
             if len(items) == 1:
                 ip_id, rec = items[0]
                 final_map[ip_id] = rec
                 continue
+            # If all items share the exact same /24, check strict sequential rotation (+5s)
+            same_subnet24 = len({rec["subnet"] for _, rec in items}) == 1
+            grace_sec = 5 if same_subnet24 else 20
+            # For inter-subnet /16 roaming (e.g. mobile BTS handover across /24 pools),
+            # check if connections are sequential with a reasonable handover transition window.
             events = []
             for _, rec in items:
                 events.append((rec["first_ts"], 1))
-                events.append((rec["last_ts"] + 5, -1))
+                events.append((rec["last_ts"] + grace_sec, -1))
             events.sort(key=lambda x: (x[0], x[1]))
             cur = 0
             max_conc = 0
@@ -498,12 +510,14 @@ def evaluate_identities(ip_dict, apply_min_hits=True):
                 if cur > max_conc:
                     max_conc = cur
             if max_conc <= 1:
-                # Sequential CGNAT rotation within the same /24 -> treat as 1 device
+                # Sequential CGNAT / mobile tower handover within the same /16 network -> treat as 1 device
                 items_sorted = sorted(items, key=lambda kv: (kv[1]["last_ts"], kv[0]))
                 rep_ip, rep_rec = items_sorted[-1]
                 merged = dict(rep_rec)
                 merged["first_ts"] = min(r["first_ts"] for _, r in items)
                 merged["hits"] = sum(r["hits"] for _, r in items)
+                if any(r.get("is_live", False) for _, r in items):
+                    merged["is_live"] = True
                 final_map[rep_ip] = merged
             else:
                 for ip_id, rec in items:
@@ -546,10 +560,10 @@ def fetch_online_api(target_emails):
             if info is None:
                 # Loopback/unspecified sources cannot identify clients.
                 continue
-            ip_id, fam, subnet = info
+            ip_id, fam, subnet, sub16 = info
             # v26 OnlineMap lastSeen is link-add time, NOT packet activity.
             # Stamp current membership so live peers overlap even within a /24.
-            merge_ip_record(bucket, ip_id, fam, subnet, observed_at, is_live=True)
+            merge_ip_record(bucket, ip_id, fam, subnet, observed_at, is_live=True, subnet16=sub16)
         return bucket
 
     try:
@@ -712,12 +726,12 @@ if log_candidates and os.path.isfile(access_log):
             info = norm_ip_info(src)
             if info is None:
                 continue
-            ip_id, fam, sub = info
+            ip_id, fam, sub, sub16 = info
             for proto, uuid_val, exp, ip_limit, min_ts, valid_warn, warn_ts in candidates[email]:
                 if ts >= min_ts:
-                    merge_ip_record(log_full_data.setdefault((proto, email), {}), ip_id, fam, sub, ts, hits=1, is_live=False)
+                    merge_ip_record(log_full_data.setdefault((proto, email), {}), ip_id, fam, sub, ts, hits=1, is_live=False, subnet16=sub16)
                 if valid_warn and ts >= max(now_ts - sample_window, warn_ts + 1):
-                    merge_ip_record(log_tail_data.setdefault((proto, email), {}), ip_id, fam, sub, ts, hits=1, is_live=False)
+                    merge_ip_record(log_tail_data.setdefault((proto, email), {}), ip_id, fam, sub, ts, hits=1, is_live=False, subnet16=sub16)
 
 def get_user_ip_dict(proto, email, prefer_tail=False):
     api_ips = online_api_data.get(email)
@@ -768,6 +782,7 @@ def update_sample_state(proto, email, warn_ts, ip_limit, tick_ips):
                 "ticks": 1,
                 "family": rec["family"],
                 "subnet": rec["subnet"],
+                "subnet16": rec.get("subnet16", rec["subnet"]),
             }
         else:
             prev["ticks"] = prev.get("ticks", 0) + 1
@@ -777,6 +792,7 @@ def update_sample_state(proto, email, warn_ts, ip_limit, tick_ips):
                 prev["last_seen"] = rec["last_ts"]
             prev["family"] = rec["family"]
             prev["subnet"] = rec["subnet"]
+            prev["subnet16"] = rec.get("subnet16", rec["subnet"])
     return st
 
 if mode_op == "sample":
@@ -820,6 +836,7 @@ for email, entries in sorted(candidates.items()):
                             "ticks": 1,
                             "family": rec["family"],
                             "subnet": rec["subnet"],
+                            "subnet16": rec.get("subnet16", rec["subnet"]),
                         }
                         for ip_id, rec in collapsed_full.items()
                     },
@@ -852,6 +869,7 @@ for email, entries in sorted(candidates.items()):
                         "last_ts": info.get("last_seen", now_ts),
                         "family": info.get("family", 4),
                         "subnet": info.get("subnet", ""),
+                        "subnet16": info.get("subnet16", info.get("subnet", "")),
                         "is_live": True,
                     }
             eff_pers, ips_pers, _ = evaluate_identities(pers_input, apply_min_hits=False)
@@ -887,6 +905,10 @@ def is_ipv4_handover(activity):
             runs.append((ip, []))
         runs[-1][1].append(ts)
     if len(runs) != 3 or any(len(seconds) < 3 for _, seconds in runs):
+        # Also check for clean one-way handover (A -> B migration) within 30s
+        if len(runs) == 2 and all(len(seconds) >= 2 for _, seconds in runs):
+            # Two distinct IPs, sequential run
+            return not shared or (before_leg := runs[0][1][-1]) <= shared[0] <= runs[1][1][0]
         return False
     return not shared or any(
         before[1][-1] < shared[0] < after[1][0]
