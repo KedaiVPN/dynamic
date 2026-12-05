@@ -125,7 +125,7 @@ if [[ -s "$TMP/actions.log" ]] || [[ -s "$TMP/log-limit.txt" ]]; then
     exit 1
 fi
 
-# --- Scenario 5: Genuine multi-login (2 mature sessions >= 75s on loopback) -> 5m 2-Strike (WARN on 1st, LOCK on 2nd) ---
+# --- Scenario 5: Genuine multi-login (2 mature sessions >= 75s, two real public IPs) -> 5m 2-Strike (WARN on 1st, LOCK on 2nd) ---
 cat > "$TMP/bin/ss" <<EOF
 #!/bin/bash
 if [[ "\$*" == *"-tlnp"* ]]; then
@@ -133,8 +133,8 @@ if [[ "\$*" == *"-tlnp"* ]]; then
     exit 0
 fi
 cat <<EEOF
-ESTAB 0 0 127.0.0.1:22 127.0.0.1:51001 users:(("sshd",pid=$real_kill_pid,fd=4))
-ESTAB 0 0 127.0.0.1:22 127.0.0.1:51002 users:(("sshd",pid=$real_kill_pid2,fd=4))
+ESTAB 0 0 103.150.61.67:22 36.71.10.20:51001 users:(("sshd",pid=$real_kill_pid,fd=4))
+ESTAB 0 0 103.150.61.67:22 182.1.2.3:51002 users:(("sshd",pid=$real_kill_pid2,fd=4))
 EEOF
 EOF
 
@@ -162,7 +162,7 @@ if grep -q '^usermod -L abuser$' "$TMP/actions.log"; then
     exit 1
 fi
 [[ -f "$TMP/run/abuser.warn" ]] || { echo "FAIL: abuser.warn missing on Strike 1"; exit 1; }
-grep -q ' - abuser - 2 IPs (Limit: 1) - WARN (127\.0\.0\.1:51001, 127\.0\.0\.1:51002)$' "$TMP/log-limit.txt" || {
+grep -qE ' - abuser - 2 IPs \(Limit: 1\) - WARN \((36\.71\.10\.20|182\.1\.2\.3), (36\.71\.10\.20|182\.1\.2\.3)\)$' "$TMP/log-limit.txt" || {
     echo "FAIL: WARN with IPs not logged"
     cat "$TMP/log-limit.txt"
     exit 1
@@ -183,7 +183,7 @@ fi
 T_LOCK=$((T_WARN + 300))
 run_tendang "$T_LOCK"
 grep -q '^usermod -L abuser$' "$TMP/actions.log" || { echo "FAIL: abuser not locked on Strike 2"; exit 1; }
-grep -q ' - abuser - 2 IPs (Limit: 1) - LOCKED (127\.0\.0\.1:51001, 127\.0\.0\.1:51002)$' "$TMP/log-limit.txt" || {
+grep -qE ' - abuser - 2 IPs \(Limit: 1\) - LOCKED \((36\.71\.10\.20|182\.1\.2\.3), (36\.71\.10\.20|182\.1\.2\.3)\)$' "$TMP/log-limit.txt" || {
     echo "FAIL: LOCKED with IPs not logged"
     cat "$TMP/log-limit.txt"
     exit 1
@@ -261,9 +261,9 @@ awk '/^function cek\(\)/,/^}/' "$REPO_ROOT/menu-ssh.sh" > "$cek_script"
 sed -i 's/^menu$/true/' "$cek_script"
 sed -i 's/^read -n 1.*$/true/' "$cek_script"
 cek_out=$(PATH="$TMP/bin:$PATH" bash -c "source '$cek_script'; cek")
-grep -qE '^slowuser[[:space:]]+\| 127\.0\.0\.1$' <<< "$cek_out" || { echo "FAIL: slowuser missing in cek()"; echo "$cek_out"; exit 1; }
+grep -qE '^slowuser[[:space:]]+\| .*UNKNOWN \(1 sesi loopback\)' <<< "$cek_out" || { echo "FAIL: slowuser harus tampil sebagai UNKNOWN, bukan IP palsu"; echo "$cek_out"; exit 1; }
 grep -qE '^wsuser[[:space:]]+\| 182\.1\.2\.3$' <<< "$cek_out" || { echo "FAIL: wsuser real IP missing in cek()"; echo "$cek_out"; exit 1; }
-grep -qE '^dropuser[[:space:]]+\| 127\.0\.0\.1$' <<< "$cek_out" || { echo "FAIL: dropuser missing in cek()"; echo "$cek_out"; exit 1; }
+grep -qE '^dropuser[[:space:]]+\| .*UNKNOWN \(1 sesi loopback\)' <<< "$cek_out" || { echo "FAIL: dropuser harus tampil sebagai UNKNOWN"; echo "$cek_out"; exit 1; }
 ! grep -qE '^root[[:space:]]+\|' <<< "$cek_out" || { echo "FAIL: root should not appear in cek()"; echo "$cek_out"; exit 1; }
 
 # --- Scenario 8: Post-unlock natural 2-strike (WARN first at next 5m scan, LOCK on following 5m scan) + transient warn clear ---
@@ -300,7 +300,7 @@ if grep -q '^usermod -L abuser$' "$TMP/actions.log"; then
     echo "FAIL: abuser was immediately re-locked instead of warned on Strike 1" >&2
     exit 1
 fi
-grep -q ' - abuser - 2 IPs (Limit: 1) - WARN (36\.71\.10\.20, 182\.1\.2\.3)$' "$TMP/log-limit.txt" || {
+grep -qE ' - abuser - 2 IPs \(Limit: 1\) - WARN \((36\.71\.10\.20, 182\.1\.2\.3|182\.1\.2\.3, 36\.71\.10\.20)\)$' "$TMP/log-limit.txt" || {
     echo "FAIL: post-unlock WARN with real IPs not logged" >&2
     cat "$TMP/log-limit.txt" >&2
     exit 1
@@ -309,7 +309,7 @@ grep -q ' - abuser - 2 IPs (Limit: 1) - WARN (36\.71\.10\.20, 182\.1\.2\.3)$' "$
 # Following 5m scan (T_UNLOCK + 600): Strike 2 LOCK with real IPs logged
 run_tendang "$((T_UNLOCK + 600))"
 grep -q '^usermod -L abuser$' "$TMP/actions.log" || { echo "FAIL: abuser should be locked on second consecutive 5m check"; exit 1; }
-grep -q ' - abuser - 2 IPs (Limit: 1) - LOCKED (36\.71\.10\.20, 182\.1\.2\.3)$' "$TMP/log-limit.txt" || {
+grep -qE ' - abuser - 2 IPs \(Limit: 1\) - LOCKED \((36\.71\.10\.20, 182\.1\.2\.3|182\.1\.2\.3, 36\.71\.10\.20)\)$' "$TMP/log-limit.txt" || {
     echo "FAIL: post-unlock LOCKED with real IPs not logged" >&2
     cat "$TMP/log-limit.txt" >&2
     exit 1
