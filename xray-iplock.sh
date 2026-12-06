@@ -901,8 +901,9 @@ for email, entries in sorted(candidates.items()):
                 warn_samples_by_proto[proto].pop(email, None)
                 print(f"CLEAR|{proto}|{email}")
 
-def is_ipv4_handover(activity):
-    # A/B/A needs repeated activity on each leg, not merely an idle second IP.
+def is_ipv4_handover(activity, active_since):
+    # Only recent client transitions can excuse two concurrently listed IPs.
+    activity = {ts: ips for ts, ips in activity.items() if ts >= active_since}
     shared = [ts for ts, ips in activity.items() if len(ips) == 2]
     if len(shared) > 1:
         return False
@@ -933,7 +934,8 @@ def recent_handover_emails(ipv4_by_email, end_ts):
     # activity during confirmation so it can disprove the handover pattern.
     if not ipv4_by_email or not os.path.isfile(access_log):
         return set()
-    start_ts = now_ts - 30
+    window_start_ts = now_ts - 180
+    confirmation_start_ts = now_ts - 30
     tail_bytes = 1024 * 1024
     try:
         with open(access_log, "rb") as f:
@@ -959,9 +961,9 @@ def recent_handover_emails(ipv4_by_email, end_ts):
             ts = int(datetime.datetime.strptime(stamp, "%Y/%m/%d %H:%M:%S").timestamp())
         except ValueError:
             continue
-        if ts <= start_ts:
+        if ts <= window_start_ts:
             covers_window = True
-        if email not in ipv4_by_email or not start_ts <= ts <= end_ts:
+        if email not in ipv4_by_email or not window_start_ts <= ts <= end_ts:
             continue
         info = norm_ip_info(src)
         if info is None or info[1] != 4:
@@ -973,7 +975,7 @@ def recent_handover_emails(ipv4_by_email, end_ts):
     if not covers_window:
         return set()
     return {email for email, seconds in activity.items()
-            if email not in other_ipv4 and is_ipv4_handover(seconds)}
+            if email not in other_ipv4 and is_ipv4_handover(seconds, confirmation_start_ts)}
 
 
 # Confirm only prospective locks; all users share three batched API calls.

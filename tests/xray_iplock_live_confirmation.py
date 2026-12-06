@@ -283,6 +283,40 @@ json.loads = slow_loads
                     for ip in peers:
                         stream.write(f'{stamp}.123456 from {ip}:0 accepted tcp:192.0.2.99:443 email: {user}\n')
 
+    def test_balanced_defers_single_connection_cross_network_handover_once(self):
+        payload = self.payload()
+        for off in (0, 60, 120, 180, 240):
+            self.run_tick(T0 + off, [payload])
+        with self.access.open('w') as stream:
+            for offset, ip in ((280, IPS[0]), (281, IPS[0]), (282, IPS[0]),
+                               (283, IPS[1]), (284, IPS[1]), (285, IPS[1])):
+                stamp = datetime.datetime.fromtimestamp(T0 + offset).strftime('%Y/%m/%d %H:%M:%S')
+                for user, _ in PROTOCOLS.values():
+                    stream.write(f'{stamp} from {ip}:0 accepted tcp:192.0.2.99:443 email: {user}\n')
+
+        self.run_tick(T0 + 300, [payload])
+        self.assert_locked(False)
+        history = (self.base / 'iplock.log').read_text()
+        for proto, (user, _) in PROTOCOLS.items():
+            self.assertIn(f'{proto} {user} DEFER (live confirmation: ipv4_handover_pattern)', history)
+
+        self.add_log(T0 + 600)
+        self.run_tick(T0 + 600, [payload])
+        self.assert_locked(True)
+
+    def test_balanced_cross_network_handover_defers_lock(self):
+        payload = self.payload()
+        for off in (0, 60, 120, 180, 240):
+            self.run_tick(T0 + off, [payload])
+        self.write_handover_trace(T0 + 280)
+        self.run_tick(T0 + 300, [payload])
+        self.assert_locked(False)
+        self.assertEqual(self.config.read_text(), self.original)
+        history = (self.base / 'iplock.log').read_text()
+        for proto, (user, _) in PROTOCOLS.items():
+            self.assertIn(f'{proto} {user} DEFER (live confirmation: ipv4_handover_pattern)', history)
+            self.assertTrue((self.limits / f'warn-{proto}').read_text().strip(), proto)
+
     def test_balanced_defers_rapid_ipv4_handover_despite_stable_online_map(self):
         # Stable membership models overlapping old/new links; it was not captured live.
         payload = self.payload(IPS + ['2001:db8:1::1'])
