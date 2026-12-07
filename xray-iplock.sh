@@ -1046,12 +1046,9 @@ for (proto, email), (uuid_val, exp, ip_limit) in confirming.items():
     if (proto, email) in handover_candidates and email in handover_emails:
         print(f"DEFER|{proto}|{email}|ipv4_handover_pattern")
         continue
-    evidence = json.dumps(confirmation_evidence[(proto, email)], separators=(",", ":"))
-    # Log the final CURRENT snapshot, never historical IPs absent from it.
-    count, ips, _ = evaluate_identities(live_data[email], apply_min_hits=False)
-    print(f"CONFIRM|{proto}|{email}|{evidence}")
-    warn_samples_by_proto[proto].pop(email, None)
-    print(f"LOCK|{proto}|{email}|{uuid_val}|{exp}|{count}|{ip_limit}|{','.join(ips)}")
+    # OnlineMap membership and access-log accepts are not per-IP activity proof.
+    # Keep the warning until trusted concurrent activity telemetry is available.
+    print(f"DEFER|{proto}|{email}|per_ip_activity_unverified")
 
 for proto in ("vmess", "vless", "trojan"):
     save_warn_samples(proto, warn_samples_by_proto[proto])

@@ -66,6 +66,15 @@ wget -q https://raw.githubusercontent.com/KedaiVPN/dynamic/main/setup.sh && chmo
 wget -q -O update.sh https://raw.githubusercontent.com/KedaiVPN/dynamic/main/update.sh && chmod +x update.sh && ./update.sh
   ```
 
+### Deteksi multi connect Xray
+
+• VMess, VLESS, dan Trojan tetap memeriksa limit IP serta menyimpan warning. IP pada OnlineMap dan baris `accepted` pada access log bukan bukti aktivitas trafik bersamaan.
+• Pada mode `balanced` maupun `strict`, kandidat yang tetap melebihi limit hanya dengan bukti tersebut menghasilkan `DEFER (live confirmation: per_ip_activity_unverified)`, bukan penghapusan akun dari config. Pola handover atau kegagalan API tetap mempunyai alasan DEFER tersendiri.
+• Konsekuensi tahap ini: auto lock multi IP Xray tidak mengeksekusi lock baru sampai tersedia sumber aktivitas per akun dan IP yang terpercaya. Warning tetap tersedia untuk evaluasi operator; tidak ada ban IP sementara atau perubahan idle timeout.
+• Lock quota dan manual tidak diubah. Pemulihan IP lock yang sudah ada tetap mengikuti waktu unlock dan pemeriksaan akun sebelumnya. Kandidat Xray tanpa bukti aktivitas juga tidak memicu lock paket SlowDNS; deteksi SSH dan SlowDNS sendiri tidak diubah.
+• Update memasang `/usr/bin/xray-iplock` melalui mekanisme update yang sama. Perubahan repository tidak otomatis memperbarui VPS yang sudah terpasang.
+• Pengukuran waktu cleanup link dan penambahan telemetry per IP merupakan tahap berikutnya, bukan fitur yang sudah tersedia pada API saat ini.
+
 ### Presisi expired dan perpanjangan akun
 
 - Renew SSH, VMess, VLESS, Trojan, dan SlowDNS menyimpan Unix timestamp lengkap, termasuk jam dan menit.
