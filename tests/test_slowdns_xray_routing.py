@@ -23,13 +23,15 @@ slowdns_unlock_due() { printf 'unlock %s\\n' "$1" >> "$LIVE_TEST_DIR/package-act
 ''')
         self.env['SLOWDNS_ACCOUNT_LOCK_LIB'] = str(library)
 
-    def test_registered_package_is_not_locked_by_unverified_online_api(self):
+    def test_registered_package_routes_before_independent_protocol_mutation(self):
         self.prepare_warning()
         self.run_tick(fixture.T0 + 300, [self.payload()])
-        actions = (self.base / 'package-actions').read_text().splitlines()
-        self.assertEqual(actions, [f'unlock {fixture.T0}', f'unlock {fixture.T0 + 300}'])
-        self.assert_activity_deferred()
+        actions = (self.base / 'package-actions').read_text()
+        self.assertIn(f'lock vm_probe {fixture.T0 + 600} multi_ip', actions)
         self.assertIn('"email":"vm_probe"', self.config.read_text())
+        self.assertFalse((self.limits / 'iplock-vmess').read_text().strip())
+        self.assertTrue((self.limits / 'iplock-vless').read_text().strip())
+        self.assertTrue((self.limits / 'iplock-trojan').read_text().strip())
 
     def test_package_owned_protocol_lock_skips_legacy_auto_restore(self):
         self.env['PACKAGE_ALREADY_LOCKED'] = '1'
@@ -42,7 +44,7 @@ slowdns_unlock_due() { printf 'unlock %s\\n' "$1" >> "$LIVE_TEST_DIR/package-act
 
 if __name__ == '__main__':
     suite = unittest.TestSuite(SlowDNSXrayRoutingTests(name) for name in (
-        'test_registered_package_is_not_locked_by_unverified_online_api',
+        'test_registered_package_routes_before_independent_protocol_mutation',
         'test_package_owned_protocol_lock_skips_legacy_auto_restore'))
     result = unittest.TextTestRunner(verbosity=2).run(suite)
     raise SystemExit(not result.wasSuccessful())

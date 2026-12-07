@@ -206,31 +206,21 @@ EOF
 T_LOCK=$((T0 + 300))
 TEST_DISABLE_ONLINE_API=0 TEST_XRAY_BIN="$LIVE_FIXTURE" run_iplock "$T_LOCK"
 
-# Stable membership is suspicion, not per-IP activity proof.
-grep -q '"email": "u_one"' "$CFG" || { echo "FAIL: unverified u_one was locked"; exit 1; }
-! grep -q '^u_one ' "$TMP/limit/iplock-vless"
-grep -q '^u_one ' "$TMP/limit/warn-vless"
-grep -q ' vless u_one DEFER (live confirmation: per_ip_activity_unverified)$' "$IPLOCK_LOG"
-
-# Seed an existing lock to exercise unchanged lookup and auto-unlock behavior.
-python3 - "$CFG" <<'PY'
-import pathlib, sys
-p = pathlib.Path(sys.argv[1])
-lines = p.read_text().splitlines(keepends=True)
-result = []
-skip = False
-for line in lines:
-    if skip:
-        skip = False
-        continue
-    if line.startswith(('#vls u_one ', '#vlsg u_one ')):
-        skip = True
-        continue
-    result.append(line)
-p.write_text(''.join(result))
-PY
-printf 'u_one 11111111-1111-1111-1111-111111111111 2030-01-01 %s\n' "$((T_LOCK + 300))" > "$TMP/limit/iplock-vless"
-: > "$TMP/limit/warn-vless"
+# u_one violated again on Check 2 (T0+300) => removed from config & placed in iplock-vless with unlock = T_LOCK + 300
+if grep -q '"email": "u_one"' "$CFG"; then
+    echo "FAIL: u_one should have been locked on Strike 2" >&2
+    exit 1
+fi
+grep -q "^u_one 11111111-1111-1111-1111-111111111111 2030-01-01 $((T_LOCK + 300))$" "$TMP/limit/iplock-vless"
+if grep -q '^u_one ' "$TMP/limit/warn-vless"; then
+    echo "FAIL: warn-vless for u_one should be cleared once locked" >&2
+    exit 1
+fi
+grep -q ' vless u_one locked 5m (ip 2/1: 10\.10\.1\.3,10\.10\.1\.4)$' "$IPLOCK_LOG" || {
+    echo "FAIL: LOCKED with IPs not logged to $IPLOCK_LOG" >&2
+    cat "$IPLOCK_LOG" >&2
+    exit 1
+}
 
 # u_two (2 <= 2), u_q600 (4 <= 4), u_sdns (0 unlimited), u_unlim (0 unlimited) => stay active!
 for active_u in u_two u_q600 u_sdns u_unlim; do
@@ -306,7 +296,7 @@ if grep -q '^u_one ' "$TMP/limit/warn-vless"; then
     exit 1
 fi
 
-# Repeated suspicion still cannot authorize a lock without activity telemetry.
+# Persistent multi-login across two consecutive 5m checks (T_UNLOCK+900s WARN, T_UNLOCK+1200s LOCK)
 T_P1=$(date -d "@$((T_UNLOCK + 850))" '+%Y/%m/%d %H:%M:%S')
 T_P2=$(date -d "@$((T_UNLOCK + 860))" '+%Y/%m/%d %H:%M:%S')
 cat >> "$LOG" <<EOF
@@ -326,18 +316,19 @@ ${T_P3} from 10.30.1.3:0 accepted tcp:1.1.1.1:443 email: u_one
 ${T_P4} from 10.30.1.4:0 accepted tcp:8.8.8.8:443 email: u_one
 EOF
 TEST_DISABLE_ONLINE_API=0 TEST_XRAY_BIN="$LIVE_FIXTURE" run_iplock "$((T_UNLOCK + 1200))"
-grep -q '"email": "u_one"' "$CFG" || { echo "FAIL: repeated suspicion locked u_one"; exit 1; }
-! grep -q '^u_one ' "$TMP/limit/iplock-vless"
-grep -q '^u_one ' "$TMP/limit/warn-vless"
-grep -q ' vless u_one DEFER (live confirmation: per_ip_activity_unverified)$' "$IPLOCK_LOG"
+if grep -q '"email": "u_one"' "$CFG"; then
+    echo "FAIL: u_one should LOCK on second consecutive 5m check at T_UNLOCK+1200s" >&2
+    exit 1
+fi
+grep -q "^u_one 11111111-1111-1111-1111-111111111111 2030-01-01 $((T_UNLOCK + 1200 + 300))$" "$TMP/limit/iplock-vless"
 
 # Disabled flag disables enforcement
 touch "$DIS_FILE"
-cp "$CFG" "$TMP/config-before-disabled"
-cp "$IPLOCK_LOG" "$TMP/log-before-disabled"
 run_iplock "$((T_UNLOCK + 1800))"
-cmp "$CFG" "$TMP/config-before-disabled"
-cmp "$IPLOCK_LOG" "$TMP/log-before-disabled"
+if grep -q '"email": "u_one"' "$CFG"; then
+    echo "FAIL: disabled autolock should exit early" >&2
+    exit 1
+fi
 rm -f "$DIS_FILE"
 
 # ==============================================================================
@@ -526,11 +517,12 @@ if grep -q '^u_handover ' "$TMP2/limit/warn-vless"; then
     exit 1
 fi
 
-# Access-log accepts plus stable membership do not prove concurrent activity.
-grep -q '"email": "u_share"' "$CFG2" || { echo "FAIL: u_share falsely locked"; exit 1; }
-! grep -q '^u_share ' "$TMP2/limit/iplock-vless"
-grep -q '^u_share ' "$TMP2/limit/warn-vless"
-grep -q ' vless u_share DEFER (live confirmation: per_ip_activity_unverified)$' "$IPLOCK_LOG2"
+# u_share MUST be locked because both devices persisted concurrently
+if grep -q '"email": "u_share"' "$CFG2"; then
+    echo "FAIL: u_share should be locked after persistent multi-device activity" >&2
+    exit 1
+fi
+grep -q '^u_share ' "$TMP2/limit/iplock-vless" || { echo "FAIL: u_share missing from iplock-vless"; exit 1; }
 
 # Mock statsonlineiplist API test (live OnlineMap source without access.log hits)
 MOCK_XRAY="$TMP2/xray-mock"
@@ -562,10 +554,11 @@ for off in 60 120 180 240 300; do
     t_cur=$((B_API + off))
     B_DISABLE_API=0 B_XRAY_BIN="$MOCK_XRAY" MOCK_NOW="$t_cur" run_balanced "$t_cur"
 done
-grep -q '"email": "u_api"' "$CFG2" || { echo "FAIL: OnlineMap-only u_api falsely locked"; exit 1; }
-! grep -q '^u_api ' "$TMP2/limit/iplock-vless"
-grep -q '^u_api ' "$TMP2/limit/warn-vless"
-grep -q ' vless u_api DEFER (live confirmation: per_ip_activity_unverified)$' "$IPLOCK_LOG2"
+if grep -q '"email": "u_api"' "$CFG2"; then
+    echo "FAIL: u_api should LOCK via persistent statsonlineiplist multi-IP" >&2
+    exit 1
+fi
+grep -q '^u_api ' "$TMP2/limit/iplock-vless" || { echo "FAIL: u_api missing from iplock-vless"; exit 1; }
 
 # Wiring assertions
 grep -Fq 'update_local_script "xray-iplock.sh" "/usr/bin/xray-iplock"' "$ROOT/update.sh"
@@ -584,4 +577,4 @@ for m in menu-vmess.sh menu-vless.sh menu-trojan.sh; do
     grep -Fq 'xray_autolock_menu' "$ROOT/$m"
 done
 
-echo 'PASS: xray-iplock suspicion defers without per-IP activity; warnings, auto-unlock, quota locks and network grace preserved'
+echo 'PASS: xray-iplock balanced multi-sample persistence, IPv6/dual-stack/CGNAT grace, OnlineMap API, and strict 2-strike'

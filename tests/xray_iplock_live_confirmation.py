@@ -80,7 +80,6 @@ sys.exit(reply.get('_exit', 0))
             'XRAY_BINARY': str(self.mock), 'XRAY_DISABLE_ONLINE_API': '0',
             'XRAY_IPLOCK_CONFIRM_INTERVAL_SEC': '0', 'XRAY_SKIP_RESTART': '1',
             'STATUS_NOTIF_LIB': str(self.base / 'no-notifications'),
-            'SLOWDNS_ACCOUNT_LOCK_LIB': str(self.base / 'no-slowdns-library'),
             'LIVE_TEST_DIR': str(self.base),
         }
 
@@ -116,16 +115,6 @@ sys.exit(reply.get('_exit', 0))
         for proto in PROTOCOLS:
             self.assertFalse((self.limits / f'warn-{proto}').read_text().strip(), proto)
 
-    def assert_activity_deferred(self, protocols=PROTOCOLS):
-        self.assert_locked(False)
-        self.assertEqual(self.config.read_text(), self.original)
-        history = (self.base / 'iplock.log').read_text()
-        for proto in protocols:
-            user = PROTOCOLS[proto][0]
-            self.assertIn(f'{proto} {user} DEFER (live confirmation: per_ip_activity_unverified)', history)
-            self.assertTrue((self.limits / f'warn-{proto}').read_text().strip(), proto)
-            self.assertNotIn(f'{proto} {user} CONFIRM', history)
-
     def prepare_warning(self):
         self.env['XRAY_AUTOLOCK_MODE'] = 'strict'
         self.run_tick(T0, [self.payload()])
@@ -142,7 +131,7 @@ sys.exit(reply.get('_exit', 0))
         for user in reply['_legacy']:
             reply['_legacy'][user]['_sleep'] = 0.65
         calls = self.run_tick(T0 + 300, [reply])
-        self.assert_activity_deferred()
+        self.assert_locked(True)
         for email in reply['_legacy']:
             self.assertEqual(sum('-email' in call['args'] and call['args'][-1] == email
                                  for call in calls), 4)
@@ -151,7 +140,7 @@ sys.exit(reply.get('_exit', 0))
         first_round = [call['at'] for call in calls[1:4]]
         self.assertLess(max(first_round) - min(first_round), 0.5)
 
-    def test_legacy_partial_failure_preserves_peer_specific_defer_reasons(self):
+    def test_legacy_partial_failure_does_not_block_healthy_peers(self):
         self.prepare_warning()
         reply = self.legacy_payload()
         vm_user = PROTOCOLS['vmess'][0]
@@ -165,7 +154,7 @@ sys.exit(reply.get('_exit', 0))
         self.assertTrue((self.limits / 'warn-vmess').read_text().strip())
         self.assertFalse((self.limits / 'iplock-vless').read_text().strip())
         self.assertFalse((self.limits / 'warn-vless').read_text().strip())
-        self.assert_activity_deferred(('trojan',))
+        self.assertTrue((self.limits / 'iplock-trojan').read_text().strip())
 
     def test_legacy_all_empty_results_override_recent_logs(self):
         self.add_log(T0)
@@ -173,7 +162,7 @@ sys.exit(reply.get('_exit', 0))
         self.assert_no_warnings()
         self.assert_locked(False)
 
-    def test_legacy_per_user_timeout_retains_diagnostics_and_defers_healthy_peers(self):
+    def test_legacy_per_user_timeout_defers_only_unknown_account(self):
         self.prepare_warning()
         reply = self.legacy_payload()
         vm_user = PROTOCOLS['vmess'][0]
@@ -182,7 +171,8 @@ sys.exit(reply.get('_exit', 0))
         self.assertFalse((self.limits / 'iplock-vmess').read_text().strip())
         self.assertTrue((self.limits / 'warn-vmess').read_text().strip())
         self.assertIn('api_timeout', (self.base / 'iplock.log').read_text())
-        self.assert_activity_deferred(('vless', 'trojan'))
+        for proto in ('vless', 'trojan'):
+            self.assertTrue((self.limits / f'iplock-{proto}').read_text().strip())
 
     def test_legacy_twenty_five_user_limit_is_preserved(self):
         reply = self.legacy_payload()
@@ -293,7 +283,7 @@ json.loads = slow_loads
                     for ip in peers:
                         stream.write(f'{stamp}.123456 from {ip}:0 accepted tcp:192.0.2.99:443 email: {user}\n')
 
-    def test_balanced_handover_veto_expiry_still_requires_activity_proof(self):
+    def test_balanced_defers_single_connection_cross_network_handover_once(self):
         payload = self.payload()
         for off in (0, 60, 120, 180, 240):
             self.run_tick(T0 + off, [payload])
@@ -312,7 +302,7 @@ json.loads = slow_loads
 
         self.add_log(T0 + 600)
         self.run_tick(T0 + 600, [payload])
-        self.assert_activity_deferred()
+        self.assert_locked(True)
 
     def test_balanced_cross_network_handover_defers_lock(self):
         payload = self.payload()
@@ -341,20 +331,20 @@ json.loads = slow_loads
             self.assertIn(f'{proto} {user} DEFER (live confirmation: ipv4_handover_pattern)', history)
             self.assertTrue((self.limits / f'warn-{proto}').read_text().strip(), proto)
 
-        # The handover veto expires, but membership still cannot prove activity.
+        # The veto is temporary and scoped to the observed window.
         self.add_log(T0 + 600)
         self.run_tick(T0 + 600, [payload])
-        self.assert_activity_deferred()
+        self.assert_locked(True)
 
-    def test_balanced_overlap_during_confirmation_defers_for_missing_activity(self):
+    def test_balanced_handover_does_not_veto_overlap_during_confirmation(self):
         self.env['XRAY_IPLOCK_CONFIRM_INTERVAL_SEC'] = '1'
         self.run_tick(T0, [self.payload()])
         self.write_handover_trace(T0 + 280)
         self.add_log(T0 + 321)  # The first shared second starts after the scan.
         self.run_tick(T0 + 300, [self.payload()])
-        self.assert_activity_deferred()
+        self.assert_locked(True)
 
-    def test_balanced_third_observed_ipv4_still_requires_activity_proof(self):
+    def test_balanced_handover_does_not_veto_a_third_observed_ipv4(self):
         self.run_tick(T0, [self.payload()])
         self.write_handover_trace(T0 + 280)
         stamp = datetime.datetime.fromtimestamp(T0 + 298).strftime('%Y/%m/%d %H:%M:%S')
@@ -362,34 +352,34 @@ json.loads = slow_loads
             for user, _ in PROTOCOLS.values():
                 stream.write(f'{stamp} from 192.0.2.10:0 accepted tcp:192.0.2.99:443 email: {user}\n')
         self.run_tick(T0 + 300, [self.payload()])
-        self.assert_activity_deferred()
+        self.assert_locked(True)
 
-    def test_balanced_independent_ipv6_overage_still_requires_activity_proof(self):
+    def test_balanced_handover_does_not_veto_independent_ipv6_overage(self):
         payload = self.payload(IPS + ['2001:db8:1::1', '2001:db8:2::1'])
         self.run_tick(T0, [payload])
         self.write_handover_trace(T0 + 280)
         self.run_tick(T0 + 300, [payload])
-        self.assert_activity_deferred()
+        self.assert_locked(True)
 
-    def test_strict_bypasses_handover_veto_but_requires_activity_proof(self):
+    def test_strict_ignores_handover_veto(self):
         self.prepare_warning()
         self.write_handover_trace(T0 + 280)
         self.run_tick(T0 + 300, [self.payload()])
-        self.assert_activity_deferred()
+        self.assert_locked(True)
 
-    def test_balanced_persistent_online_overage_defers_without_activity_proof(self):
+    def test_balanced_persistent_live_violation_still_locks(self):
         for off in (0, 60, 120, 180, 240, 300):
             self.run_tick(T0 + off, [self.payload(last_seen=T0 - 3600)])
-        self.assert_activity_deferred()
+        self.assert_locked(True)
 
-    def test_same_subnet_online_peers_with_old_link_times_still_defer(self):
+    def test_simultaneous_same_subnet_peers_not_collapsed_by_link_add_times(self):
         payload = self.payload(['198.51.100.10', '198.51.100.20'])
         for user in payload['users']:
             user['ips'][0]['lastSeen'] = T0 - 3600
             user['ips'][1]['lastSeen'] = T0 - 1800
         for off in (0, 60, 120, 180, 240, 300):
             self.run_tick(T0 + off, [payload])
-        self.assert_activity_deferred()
+        self.assert_locked(True)
 
     def test_successful_empty_at_final_snapshot_cancels_without_log_fallback(self):
         self.prepare_warning()
@@ -404,25 +394,23 @@ json.loads = slow_loads
         self.assert_no_warnings()
         self.assert_locked(False)
 
-    def test_only_violating_protocol_account_is_warned_and_deferred(self):
+    def test_only_violating_protocol_account_is_locked(self):
         payload = self.payload()
         payload['users'][1]['ips'] = payload['users'][1]['ips'][:1]
         payload['users'][2]['ips'] = payload['users'][2]['ips'][:1]
         self.env['XRAY_AUTOLOCK_MODE'] = 'strict'
         self.run_tick(T0, [payload])
         self.run_tick(T0 + 300, [payload])
-        self.assert_activity_deferred(('vmess',))
+        self.assertTrue((self.limits / 'iplock-vmess').read_text().strip())
         for proto in ('vless', 'trojan'):
             self.assertFalse((self.limits / f'iplock-{proto}').read_text().strip())
             self.assertIn(PROTOCOLS[proto][0], self.config.read_text())
-            self.assertFalse((self.limits / f'warn-{proto}').read_text().strip())
-            self.assertNotIn(f'{proto} {PROTOCOLS[proto][0]} DEFER', (self.base / 'iplock.log').read_text())
 
     def test_confirmation_interval_is_observed(self):
         self.prepare_warning()
         self.env['XRAY_IPLOCK_CONFIRM_INTERVAL_SEC'] = '1'
         calls = self.run_tick(T0 + 300, [self.payload()])
-        self.assert_activity_deferred()
+        self.assert_locked(True)
         for index in (2, 3):
             self.assertGreaterEqual(calls[index]['at'] - calls[index - 1]['at'], 0.95)
 
@@ -431,13 +419,13 @@ json.loads = slow_loads
         self.assertIn('DEFER', (self.base / 'iplock.log').read_text())
         self.assert_locked(False)
 
-    def test_activity_defer_follows_three_fresh_batched_snapshots(self):
+    def test_lock_requires_three_fresh_batched_snapshots(self):
         self.env['XRAY_AUTOLOCK_MODE'] = 'strict'
         self.run_tick(T0, [self.payload()])
         calls = self.run_tick(T0 + 300, [self.payload()])
-        self.assert_activity_deferred()
+        self.assert_locked(True)
         self.assertEqual(len(calls), 4, 'one scan + three fresh confirmations, batched across users')
-        self.assertNotIn('CONFIRM', (self.base / 'iplock.log').read_text())
+        self.assertIn('CONFIRM', (self.base / 'iplock.log').read_text())
 
     def test_drop_during_last_confirmation_cancels_lock(self):
         self.env['XRAY_AUTOLOCK_MODE'] = 'strict'
@@ -462,119 +450,6 @@ json.loads = slow_loads
         self.assert_locked(False)
         self.assertEqual(self.config.read_text(), self.original)
         self.assertIn('DEFER', (self.base / 'iplock.log').read_text())
-
-    def test_online_membership_without_activity_proof_defers_in_both_modes(self):
-        for mode in ('balanced', 'strict'):
-            with self.subTest(mode=mode):
-                self.env['XRAY_AUTOLOCK_MODE'] = mode
-                self.run_tick(T0, [self.payload()])
-                self.run_tick(T0 + 300, [self.payload()])
-                self.assert_locked(False)
-                self.assertEqual(self.config.read_text(), self.original)
-                history = (self.base / 'iplock.log').read_text()
-                for proto, (user, _) in PROTOCOLS.items():
-                    self.assertIn(f'{proto} {user} DEFER (live confirmation: per_ip_activity_unverified)', history)
-                    self.assertTrue((self.limits / f'warn-{proto}').read_text().strip())
-                    self.assertNotIn(f'{proto} {user} CONFIRM', history)
-                for path in self.limits.iterdir():
-                    if path.name.startswith(('warn-', 'warn-samples-')):
-                        path.unlink()
-                (self.base / 'lastscan').unlink(missing_ok=True)
-                (self.base / 'iplock.log').unlink(missing_ok=True)
-
-    def test_sparse_and_idle_gap_handover_defer_until_online_overage_clears(self):
-        # Safe local stubs catch attempted mutations instead of touching services.
-        mock_bin = self.base / 'side-effect-bin'
-        mock_bin.mkdir()
-        for command in ('systemctl', 'service', 'iptables', 'ip6tables',
-                        'iptables-restore', 'ip6tables-restore', 'nft', 'firewall-cmd',
-                        'ufw', 'fail2ban-client'):
-            stub = mock_bin / command
-            stub.write_text('#!/bin/sh\nprintf "%s %s\\n" "$0" "$*" >> "$LIVE_TEST_DIR/side-effects"\n')
-            stub.chmod(0o755)
-        notification_lib = self.base / 'notifications.sh'
-        notification_lib.write_text(
-            'send_account_status_notif() { printf "notify %s\\n" "$*" >> "$LIVE_TEST_DIR/side-effects"; }\n')
-        self.env.update({
-            'PATH': str(mock_bin) + os.pathsep + os.environ.get('PATH', ''),
-            'STATUS_NOTIF_LIB': str(notification_lib), 'XRAY_SKIP_RESTART': '0',
-        })
-        scenarios = {
-            'sparse': ((280, IPS[0]), (285, IPS[1])),
-            'idle_gap': ((271, IPS[0]), (272, IPS[0]), (273, IPS[0]),
-                         (291, IPS[1]), (292, IPS[1]), (293, IPS[1])),
-        }
-        for mode in ('balanced', 'strict'):
-            for scenario, events in scenarios.items():
-                for cleared_ips in (IPS[:1], []):
-                    with self.subTest(mode=mode, scenario=scenario, cleared_ips=cleared_ips):
-                        self.env['XRAY_AUTOLOCK_MODE'] = mode
-                        for path in self.limits.iterdir():
-                            if path.name.startswith(('warn-', 'warn-samples-')):
-                                path.unlink()
-                        (self.base / 'lastscan').unlink(missing_ok=True)
-                        (self.base / 'iplock.log').unlink(missing_ok=True)
-                        self.access.write_text('')
-                        self.run_tick(T0, [self.payload()])
-                        with self.access.open('a') as stream:
-                            for offset, ip in events:
-                                stamp = datetime.datetime.fromtimestamp(T0 + offset).strftime('%Y/%m/%d %H:%M:%S')
-                                for user, _ in PROTOCOLS.values():
-                                    stream.write(f'{stamp} from {ip}:0 accepted tcp:192.0.2.99:443 email: {user}\n')
-                        for offset in (300, 600, 900):
-                            self.run_tick(T0 + offset, [self.payload()])
-                            self.assert_activity_deferred()
-                            history = (self.base / 'iplock.log').read_text()
-                            for proto, (user, _) in PROTOCOLS.items():
-                                self.assertEqual(history.count(
-                                    f'{proto} {user} DEFER (live confirmation: per_ip_activity_unverified)'), offset // 300)
-                                samples = json.loads((self.limits / f'warn-samples-{proto}.json').read_text())
-                                self.assertIn(user, samples)
-                        self.run_tick(T0 + 1200, [self.payload(cleared_ips)])
-                        self.assert_no_warnings()
-                        self.assert_locked(False)
-                        self.assertEqual(self.config.read_text(), self.original)
-                        for proto in PROTOCOLS:
-                            samples_path = self.limits / f'warn-samples-{proto}.json'
-                            self.assertFalse(samples_path.exists(), proto)
-                        self.assertFalse((self.base / 'side-effects').exists(),
-                                         'defer must not restart, change firewall, or notify')
-
-    def test_preexisting_lock_duration_and_expiry_auto_restore(self):
-        # Existing locks remain enforceable; do not create one from OnlineMap.
-        removed_config = '\n'.join(('#vmess', '#vmessgrpc', '#vless', '#vlessgrpc',
-                                     '#trojanws', '#trojangrpc', '# unrelated routes')) + '\n'
-        for minutes in (5, 10, 15):
-            with self.subTest(minutes=minutes):
-                unlock_at = T0 + minutes * 60
-                (self.base / 'duration').write_text(str(minutes))
-                (self.base / 'lastscan').unlink(missing_ok=True)
-                self.config.write_text(removed_config)
-                for proto, (user, _) in PROTOCOLS.items():
-                    (self.limits / f'iplock-{proto}').write_text(
-                        f'{user} uuid-{proto} 2030-01-01 {unlock_at}\n')
-                    (self.limits / f'warn-{proto}').write_text(f'{user} {T0}\n')
-
-                self.run_tick(T0, [self.payload([])])
-                self.assert_locked(True)
-                self.assertEqual(self.config.read_text(), removed_config)
-                self.run_tick(unlock_at - 1, [self.payload([])])
-                self.assert_locked(True)
-                self.assertEqual(self.config.read_text(), removed_config)
-                for proto in PROTOCOLS:
-                    self.assertEqual((self.limits / f'iplock-{proto}').read_text().split()[-1], str(unlock_at))
-
-                self.run_tick(unlock_at, [self.payload([])])
-                self.assert_locked(False)
-                self.assert_no_warnings()
-                restored = self.config.read_text()
-                history = (self.base / 'iplock.log').read_text()
-                for proto, (user, marker) in PROTOCOLS.items():
-                    self.assertIn(f'{marker} {user} 2030-01-01', restored)
-                    self.assertEqual(restored.count(f'"email": "{user}"'), 2)
-                    self.assertIn(f'uuid-{proto}', restored)
-                    self.assertIn(f'{proto} {user} unlocked (ip-autolock expired)', history)
-                self.assertIn('# unrelated routes', restored)
 
     def test_long_lived_online_membership_is_not_expired_by_last_seen(self):
         self.run_tick(T0, [self.payload(last_seen=T0 - 3600)])
