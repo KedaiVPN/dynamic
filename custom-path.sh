@@ -147,6 +147,8 @@ location ~ ^${escaped}\$ {
     proxy_set_header Host \$host;
     proxy_set_header X-Real-IP ${realip_var};
     proxy_set_header X-Forwarded-For ${realip_var};
+    proxy_read_timeout 60s;
+    proxy_send_timeout 60s;
 }
 EOF
         done <"$ALIAS_CONFIG"

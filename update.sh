@@ -387,9 +387,12 @@ sed -i '/ulimit-n 200000/d' /etc/haproxy/haproxy.cfg
 sed -i '/ulimit-n 250000/d' /etc/haproxy/haproxy.cfg
 sed -i '/option tcp-smart-accept/d' /etc/haproxy/haproxy.cfg
 sed -i '/option tcp-smart-connect/d' /etc/haproxy/haproxy.cfg
+sed -i '/option clitcpka/d' /etc/haproxy/haproxy.cfg
 sed -i '/timeout tarpit 1m/d' /etc/haproxy/haproxy.cfg
+sed -i '/timeout client-fin/d' /etc/haproxy/haproxy.cfg
+sed -i '/timeout server-fin/d' /etc/haproxy/haproxy.cfg
 sed -i '/stats socket/i \    maxconn 100000\n    ulimit-n 250000' /etc/haproxy/haproxy.cfg
-sed -i '/option dontlognull/a \    maxconn 100000\n    option tcp-smart-accept\n    option tcp-smart-connect\n    timeout tarpit 1m' /etc/haproxy/haproxy.cfg
+sed -i '/option dontlognull/a \    maxconn 100000\n    option tcp-smart-accept\n    option tcp-smart-connect\n    option clitcpka\n    timeout tarpit 1m\n    timeout client-fin 15s\n    timeout server-fin 15s' /etc/haproxy/haproxy.cfg
 
 
 # Meneruskan traffic HTTP murni (SSE/API) ke Nginx, bukan ke Dropbear
@@ -509,8 +512,22 @@ cat > /etc/sysctl.d/99-xray-ports.conf << 'EOF'
 net.ipv4.ip_local_port_range = 11000 65000
 net.ipv4.ip_local_reserved_ports = 10000-10100
 EOF
+sed -i '/^[[:space:]]*net\.ipv4\.tcp_keepalive_time[[:space:]]*=/d' /etc/sysctl.conf 2>/dev/null || true
+sed -i '/^[[:space:]]*net\.ipv4\.tcp_keepalive_intvl[[:space:]]*=/d' /etc/sysctl.conf 2>/dev/null || true
+sed -i '/^[[:space:]]*net\.ipv4\.tcp_keepalive_probes[[:space:]]*=/d' /etc/sysctl.conf 2>/dev/null || true
+sed -i '/^[[:space:]]*net\.ipv4\.tcp_retries2[[:space:]]*=/d' /etc/sysctl.conf 2>/dev/null || true
+cat > /etc/sysctl.d/99-xray-keepalive.conf << 'EOF'
+net.ipv4.tcp_keepalive_time = 20
+net.ipv4.tcp_keepalive_intvl = 5
+net.ipv4.tcp_keepalive_probes = 3
+net.ipv4.tcp_retries2 = 8
+EOF
 sysctl -w net.ipv4.ip_local_port_range="11000 65000" >/dev/null 2>&1 || true
 sysctl -w net.ipv4.ip_local_reserved_ports="10000-10100" >/dev/null 2>&1 || true
+sysctl -w net.ipv4.tcp_keepalive_time=20 >/dev/null 2>&1 || true
+sysctl -w net.ipv4.tcp_keepalive_intvl=5 >/dev/null 2>&1 || true
+sysctl -w net.ipv4.tcp_keepalive_probes=3 >/dev/null 2>&1 || true
+sysctl -w net.ipv4.tcp_retries2=8 >/dev/null 2>&1 || true
 sysctl -w net.core.rmem_default=8388608 >/dev/null 2>&1 || true
 sysctl -w net.core.wmem_default=8388608 >/dev/null 2>&1 || true
 sysctl -w net.core.rmem_max=67108864 >/dev/null 2>&1 || true
@@ -797,7 +814,7 @@ server {
     client_max_body_size 10M;
     large_client_header_buffers 3 1k;
     client_header_timeout 360s;
-    keepalive_timeout 360s;
+    keepalive_timeout 65s;
 
     root /home/vps/public_html;
 
@@ -840,6 +857,8 @@ server {
         proxy_set_header Host \$host;
         proxy_set_header X-Real-IP \$client_real_ip;
         proxy_set_header X-Forwarded-For \$client_real_ip;
+        proxy_read_timeout 60s;
+        proxy_send_timeout 60s;
     }
 
     location ~ /vmess {
@@ -854,6 +873,8 @@ server {
         proxy_set_header Host \$host;
         proxy_set_header X-Real-IP \$client_real_ip;
         proxy_set_header X-Forwarded-For \$client_real_ip;
+        proxy_read_timeout 60s;
+        proxy_send_timeout 60s;
     }
 
     location ~ /trojan-ws {
@@ -868,6 +889,8 @@ server {
         proxy_set_header Host \$host;
         proxy_set_header X-Real-IP \$client_real_ip;
         proxy_set_header X-Forwarded-For \$client_real_ip;
+        proxy_read_timeout 60s;
+        proxy_send_timeout 60s;
     }
 
     location ~ /ss-ws {
@@ -882,6 +905,8 @@ server {
         proxy_set_header Host \$host;
         proxy_set_header X-Real-IP \$client_real_ip;
         proxy_set_header X-Forwarded-For \$client_real_ip;
+        proxy_read_timeout 60s;
+        proxy_send_timeout 60s;
     }
 }
 
@@ -914,6 +939,8 @@ server {
         grpc_pass grpc://127.0.0.1:10005;
         grpc_set_header X-Real-IP \$client_real_ip;
         grpc_set_header X-Forwarded-For \$client_real_ip;
+        grpc_read_timeout 60s;
+        grpc_send_timeout 60s;
     }
 
     location ^~ /vmess-grpc {
@@ -922,6 +949,8 @@ server {
         grpc_pass grpc://127.0.0.1:10006;
         grpc_set_header X-Real-IP \$client_real_ip;
         grpc_set_header X-Forwarded-For \$client_real_ip;
+        grpc_read_timeout 60s;
+        grpc_send_timeout 60s;
     }
 
     location ^~ /trojan-grpc {
@@ -930,6 +959,8 @@ server {
         grpc_pass grpc://127.0.0.1:10007;
         grpc_set_header X-Real-IP \$client_real_ip;
         grpc_set_header X-Forwarded-For \$client_real_ip;
+        grpc_read_timeout 60s;
+        grpc_send_timeout 60s;
     }
 
     location ^~ /ss-grpc {
@@ -938,6 +969,8 @@ server {
         grpc_pass grpc://127.0.0.1:10008;
         grpc_set_header X-Real-IP \$client_real_ip;
         grpc_set_header X-Forwarded-For \$client_real_ip;
+        grpc_read_timeout 60s;
+        grpc_send_timeout 60s;
     }
 }
 EOF
@@ -994,6 +1027,33 @@ def find_matching_brace(s, open_idx):
                     return pos
         pos += 1
     return -1
+
+def ensure_level0_timeouts(cfg_txt):
+    lvl_m = re.search(r'"levels"\s*:\s*\{\s*"0"\s*:\s*\{', cfg_txt)
+    if not lvl_m:
+        return cfg_txt
+    open_idx = lvl_m.end() - 1
+    close_idx = find_matching_brace(cfg_txt, open_idx)
+    if close_idx == -1:
+        return cfg_txt
+    block = cfg_txt[open_idx:close_idx + 1]
+    line_start = cfg_txt.rfind('\n', 0, lvl_m.start()) + 1
+    base_indent = re.match(r'[ \t]*', cfg_txt[line_start:lvl_m.start()]).group(0)
+    field_indent = base_indent + '  '
+    defaults = [
+        ('handshake', 15),
+        ('connIdle', 90),
+        ('uplinkOnly', 2),
+        ('downlinkOnly', 2),
+    ]
+    missing = [(k, v) for k, v in defaults if not re.search(rf'"{k}"\s*:', block)]
+    if not missing:
+        return cfg_txt
+    insert_pos = open_idx + 1
+    ins = ''.join(f'\n{field_indent}"{k}": {v},' for k, v in missing)
+    return cfg_txt[:insert_pos] + ins + cfg_txt[insert_pos:]
+
+txt = ensure_level0_timeouts(txt)
 
 def inject_trusted_xff(cfg_txt):
     out = []

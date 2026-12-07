@@ -342,6 +342,7 @@ xray_check_user_logins() {
     local online_ttl="${XRAY_ONLINE_TTL_SEC:-90}"
     local mode_file="${XRAY_AUTOLOCK_MODE_FILE:-/etc/xray/autolock-mode.conf}"
     local disable_api="${XRAY_DISABLE_ONLINE_API:-0}"
+    local disable_ss="${XRAY_DISABLE_SS:-0}"
     local marker marker_grpc title
 
     [[ "$protocol" =~ ^(vmess|vless|trojan)$ ]] || return 2
@@ -356,7 +357,7 @@ xray_check_user_logins() {
     _xray_ui_box_header "${title^^}"
 
     local entries
-    entries=$(python3 - "$protocol" "$config_file" "$access_log" "$marker" "$marker_grpc" "$window_sec" "$now_epoch" "$limit_dir" "$xray_bin" "$api_server" "$online_ttl" "$mode_file" "$disable_api" <<'PY'
+    entries=$(python3 - "$protocol" "$config_file" "$access_log" "$marker" "$marker_grpc" "$window_sec" "$now_epoch" "$limit_dir" "$xray_bin" "$api_server" "$online_ttl" "$mode_file" "$disable_api" "$disable_ss" <<'PY'
 import datetime
 import ipaddress
 import json
@@ -379,14 +380,28 @@ import sys
     ttl_s,
     mode_file,
     disable_api_s,
-) = sys.argv[1:14]
+    disable_ss_s,
+) = sys.argv[1:15]
 
 window = int(win_s) if win_s.isdigit() and int(win_s) > 0 else 300
 now_ts = int(now_s) if now_s.isdigit() else int(datetime.datetime.now().timestamp())
 online_ttl = int(ttl_s) if ttl_s.isdigit() and int(ttl_s) > 0 else 90
 disable_api = disable_api_s == "1"
+disable_ss = disable_ss_s == "1"
 cutoff = now_ts - window
 warn_ttl = 900
+ss_ports = {"80", "443", "8080", "8880", "2080", "2082"}
+CF_NETWORKS = tuple(
+    ipaddress.ip_network(cidr)
+    for cidr in (
+        "173.245.48.0/20", "103.21.244.0/22", "103.22.200.0/22", "103.31.4.0/22",
+        "141.101.64.0/18", "108.162.192.0/18", "190.93.240.0/20", "188.114.96.0/20",
+        "197.234.240.0/22", "198.41.128.0/17", "162.158.0.0/15", "104.16.0.0/13",
+        "104.24.0.0/14", "172.64.0.0/13", "131.0.72.0/22",
+        "2400:cb00::/32", "2606:4700::/32", "2803:f800::/32", "2405:b500::/32",
+        "2405:8100::/32", "2a06:98c0::/29", "2c0f:f248::/32",
+    )
+)
 
 detect_mode = "balanced"
 if mode_file and os.path.isfile(mode_file):
@@ -482,7 +497,75 @@ def norm_ip_info(addr):
         return (ip_str, 4, net24, ip_str, net16)
     ip_str = str(ip_obj)
     net64 = str(ipaddress.ip_network(f"{ip_str}/64", strict=False))
-    return (net64, 6, net64, ip_str, net64)
+    net48 = str(ipaddress.ip_network(f"{ip_str}/48", strict=False))
+    return (net64, 6, net64, ip_str, net48)
+
+def collect_ss_status():
+    if disable_ss:
+        return False, {}, False
+    try:
+        lp = subprocess.run(["ss", "-H", "-tln"], capture_output=True, text=True, timeout=2)
+        if lp.returncode != 0:
+            return False, {}, False
+        has_listener = any(
+            len(parts) >= 4 and parts[0] == "LISTEN" and parts[3].rsplit(":", 1)[-1] in ss_ports
+            for parts in (line.split() for line in lp.stdout.splitlines())
+        )
+        if not has_listener:
+            return False, {}, False
+        sp = subprocess.run(["ss", "-H", "-tnoi", "state", "established"], capture_output=True, text=True, timeout=2)
+        if sp.returncode != 0:
+            return False, {}, False
+    except (OSError, subprocess.SubprocessError):
+        return False, {}, False
+
+    by_ip = {}
+    cf_active = False
+    current = None
+    for raw in sp.stdout.splitlines():
+        if not raw.strip():
+            continue
+        if raw[0].isspace() and current is not None:
+            for key, pat in (("lastrcv", r"\blastrcv:(\d+)\b"), ("lastack", r"\blastack:(\d+)\b")):
+                m = re.search(pat, raw)
+                if m:
+                    current[key] = int(m.group(1))
+            rm = re.search(r"\bretrans:(\d+)/(\d+)\b", raw)
+            if rm:
+                current["retrans"] = int(rm.group(1))
+            continue
+        fields = raw.split()
+        if fields[0] in ("State", "Recv-Q", "Netid"):
+            current = None
+            continue
+        if fields[0] == "ESTAB":
+            fields = fields[1:]
+        elif not fields[0].isdigit():
+            current = None
+            continue
+        if len(fields) < 4 or ":" not in fields[2] or ":" not in fields[3]:
+            current = None
+            continue
+        if fields[2].rsplit(":", 1)[-1] not in ss_ports:
+            current = None
+            continue
+        info = norm_ip_info(fields[3])
+        if info is None:
+            current = None
+            continue
+        disp = info[3]
+        try:
+            ip_obj = ipaddress.ip_address(disp)
+            if any(ip_obj in net for net in CF_NETWORKS):
+                cf_active = True
+                current = None
+                continue
+        except ValueError:
+            pass
+        rec = {"lastrcv": None, "lastack": None, "retrans": 0}
+        by_ip.setdefault(info[0], []).append(rec)
+        current = rec
+    return True, by_ip, cf_active
 
 def merge_record(bucket, info, ts, is_live):
     ip_id, fam, sub, disp, sub16 = info
@@ -514,20 +597,21 @@ def evaluate_identities(ip_dict):
     if not ip_dict:
         return 0, 0, 0
     if detect_mode == "balanced":
-        by_subnet16 = {}
+        by_group = {}
         final_map = {}
         for ip_id, rec in ip_dict.items():
-            if rec["family"] == 4:
-                by_subnet16.setdefault(rec.get("subnet16", rec["subnet"]), []).append((ip_id, rec))
-            else:
-                final_map[ip_id] = rec
-        for subnet16, items in by_subnet16.items():
+            grp = (rec["family"], rec.get("subnet16") or rec["subnet"])
+            by_group.setdefault(grp, []).append((ip_id, rec))
+        for (fam, _), items in by_group.items():
             if len(items) == 1:
                 ip_id, rec = items[0]
                 final_map[ip_id] = rec
                 continue
-            same_subnet24 = len({rec["subnet"] for _, rec in items}) == 1
-            grace_sec = 5 if same_subnet24 else 20
+            if fam == 4:
+                same_subnet24 = len({rec["subnet"] for _, rec in items}) == 1
+                grace_sec = 5 if same_subnet24 else 20
+            else:
+                grace_sec = 20
             events = []
             for _, rec in items:
                 events.append((rec["first_ts"], 1))
@@ -565,6 +649,26 @@ def evaluate_identities(ip_dict):
         effective = v4_count + v6_count
     return effective, v4_count, v6_count
 
+ss_ok, ss_by_ip, ss_cf_active = collect_ss_status()
+
+def ss_ip_state(ip_id):
+    if not ss_ok:
+        return ""
+    socks = ss_by_ip.get(ip_id, [])
+    if not socks:
+        return "CF" if ss_cf_active else "STALE"
+    for s in socks:
+        lr = s.get("lastrcv")
+        la = s.get("lastack")
+        rt = s.get("retrans", 0)
+        if lr is not None and lr < 25000 and rt == 0:
+            return "FLOW"
+        if la is not None and la < 25000 and rt == 0:
+            return "IDLE-OK"
+    if all(s.get("lastrcv") is None and s.get("lastack") is None for s in socks):
+        return "FLOW"
+    return "STALE"
+
 api_ok = False
 live_by_user = {}
 if users and not disable_api and xray_bin and os.path.isfile(xray_bin) and os.access(xray_bin, os.X_OK):
@@ -595,11 +699,12 @@ if users and not disable_api and xray_bin and os.path.isfile(xray_bin) and os.ac
                             last_seen = int(last_seen)
                         except (TypeError, ValueError):
                             last_seen = now_ts
-                        if last_seen > 0 and (now_ts - last_seen) > online_ttl:
-                            continue
                         info = norm_ip_info(raw_ip)
                         if info is None:
                             continue
+                        if last_seen > 0 and (now_ts - last_seen) > online_ttl:
+                            if ss_ip_state(info[0]) not in ("FLOW", "IDLE-OK"):
+                                continue
                         ts_val = last_seen if last_seen > 0 else now_ts
                         merge_record(live_by_user.setdefault(email, {}), info, ts_val, True)
         else:
@@ -623,11 +728,12 @@ if users and not disable_api and xray_bin and os.path.isfile(xray_bin) and os.ac
                                 last_seen = int(last_seen)
                             except (TypeError, ValueError):
                                 last_seen = now_ts
-                            if last_seen > 0 and (now_ts - last_seen) > online_ttl:
-                                continue
                             info = norm_ip_info(raw_ip)
                             if info is None:
                                 continue
+                            if last_seen > 0 and (now_ts - last_seen) > online_ttl:
+                                if ss_ip_state(info[0]) not in ("FLOW", "IDLE-OK"):
+                                    continue
                             ts_val = last_seen if last_seen > 0 else now_ts
                             merge_record(live_by_user.setdefault(email, {}), info, ts_val, True)
     except Exception:
@@ -674,15 +780,30 @@ for email in active_users:
     # collapsed instead of being reported as a second device.
     eval_dict = {ip_id: dict(rec) for ip_id, rec in log_dict.items()}
     for ip_id, rec in live_dict.items():
-        eval_dict[ip_id] = dict(rec)
+        if detect_mode == "balanced" and ss_ok and ss_ip_state(ip_id) == "STALE":
+            continue
+        if ip_id in eval_dict:
+            merged_rec = dict(rec)
+            merged_rec["first_ts"] = min(eval_dict[ip_id]["first_ts"], rec["first_ts"])
+            merged_rec["last_ts"] = max(eval_dict[ip_id]["last_ts"], rec["last_ts"])
+            merged_rec["display_ips"] = set(eval_dict[ip_id]["display_ips"]) | set(rec["display_ips"])
+            eval_dict[ip_id] = merged_rec
+        else:
+            eval_dict[ip_id] = dict(rec)
+    if not eval_dict and live_dict:
+        eval_dict = {ip_id: dict(rec) for ip_id, rec in live_dict.items()}
 
     est_hp, _, _ = evaluate_identities(eval_dict)
     ip_limit = resolve_ip_limit(email)
 
     live_disp = {}
-    for rec in live_dict.values():
+    live_notes = {}
+    for ip_id, rec in live_dict.items():
+        note = ss_ip_state(ip_id)
         for disp in rec["display_ips"]:
             live_disp[disp] = rec["family"]
+            if note:
+                live_notes[disp] = note
 
     log_disp = {}
     for rec in log_dict.values():
@@ -750,12 +871,12 @@ for email in active_users:
     lim_str = str(ip_limit) if ip_limit > 0 else "UNL"
     print(f"USER|{email}|{est_hp}|{lim_str}|{pattern}|{status}|{len(live_disp)}|{len(log_disp)}")
 
-    ip_rows = [(disp, "LIVE") for disp in sorted(live_disp.keys())] + [
-        (disp, "LOG") for disp in sorted(log_disp.keys())
+    ip_rows = [(disp, "LIVE", live_notes.get(disp, "")) for disp in sorted(live_disp.keys())] + [
+        (disp, "LOG", "") for disp in sorted(log_disp.keys())
     ]
-    for idx, (disp, tag) in enumerate(ip_rows):
+    for idx, (disp, tag, note) in enumerate(ip_rows):
         branch = "└─" if idx == len(ip_rows) - 1 else "├─"
-        print(f"IP|{email}|{branch}|{disp}|{tag}")
+        print(f"IP|{email}|{branch}|{disp}|{tag}|{note}")
 
 print(f"SUM|{len(active_users)}|{total_est_hp}|{warn_users}|{multi_net_users}")
 PY
@@ -801,7 +922,14 @@ PY
             IP)
                 local tag_color="$Dim"
                 [[ "$f4" == "LIVE" ]] && tag_color="$BIGreen"
-                printf "   %s %-36s %b[%s]%b\n" "$f2" "$f3" "$tag_color" "$f4" "$NC"
+                local note_suffix=""
+                if [[ -n "${f5:-}" ]]; then
+                    local note_color="$Dim"
+                    [[ "$f5" == "STALE" ]] && note_color="$BIYellow"
+                    [[ "$f5" == "FLOW" ]] && note_color="$BIGreen"
+                    note_suffix=" ${note_color}(${f5})${NC}"
+                fi
+                printf "   %s %-36s %b[%s]%b%b\n" "$f2" "$f3" "$tag_color" "$f4" "$NC" "$note_suffix"
                 ;;
             SUM)
                 active_cnt="$f1"

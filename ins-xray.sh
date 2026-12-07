@@ -273,10 +273,13 @@ defaults
     maxconn 100000
     option tcp-smart-accept
     option tcp-smart-connect
+    option clitcpka
     timeout tarpit 1m
     timeout connect 60s          # Timeout connect ditingkatkan untuk mencegah timeout yang terlalu cepat
     timeout client  300s
     timeout server  300s
+    timeout client-fin 15s
+    timeout server-fin 15s
 
 frontend http_frontend
     mode tcp
@@ -669,7 +672,7 @@ server {
     client_max_body_size 10M;
     large_client_header_buffers 3 1k;
     client_header_timeout 360s;
-    keepalive_timeout 360s;
+    keepalive_timeout 65s;
 
     root /home/vps/public_html;
 
@@ -707,6 +710,8 @@ server {
         proxy_set_header Host \$host;
         proxy_set_header X-Real-IP \$client_real_ip;
         proxy_set_header X-Forwarded-For \$client_real_ip;
+        proxy_read_timeout 60s;
+        proxy_send_timeout 60s;
     }
 
     location ~ /vmess {
@@ -721,6 +726,8 @@ server {
         proxy_set_header Host \$host;
         proxy_set_header X-Real-IP \$client_real_ip;
         proxy_set_header X-Forwarded-For \$client_real_ip;
+        proxy_read_timeout 60s;
+        proxy_send_timeout 60s;
     }
 
     location ~ /trojan-ws {
@@ -735,6 +742,8 @@ server {
         proxy_set_header Host \$host;
         proxy_set_header X-Real-IP \$client_real_ip;
         proxy_set_header X-Forwarded-For \$client_real_ip;
+        proxy_read_timeout 60s;
+        proxy_send_timeout 60s;
     }
 
     location ~ /ss-ws {
@@ -749,6 +758,8 @@ server {
         proxy_set_header Host \$host;
         proxy_set_header X-Real-IP \$client_real_ip;
         proxy_set_header X-Forwarded-For \$client_real_ip;
+        proxy_read_timeout 60s;
+        proxy_send_timeout 60s;
     }
 
     location ^~ /api/monitoring/stream {
@@ -797,6 +808,8 @@ server {
         grpc_pass grpc://127.0.0.1:10005;
         grpc_set_header X-Real-IP \$client_real_ip;
         grpc_set_header X-Forwarded-For \$client_real_ip;
+        grpc_read_timeout 60s;
+        grpc_send_timeout 60s;
     }
 
     location ^~ /vmess-grpc {
@@ -805,6 +818,8 @@ server {
         grpc_pass grpc://127.0.0.1:10006;
         grpc_set_header X-Real-IP \$client_real_ip;
         grpc_set_header X-Forwarded-For \$client_real_ip;
+        grpc_read_timeout 60s;
+        grpc_send_timeout 60s;
     }
 
     location ^~ /trojan-grpc {
@@ -813,6 +828,8 @@ server {
         grpc_pass grpc://127.0.0.1:10007;
         grpc_set_header X-Real-IP \$client_real_ip;
         grpc_set_header X-Forwarded-For \$client_real_ip;
+        grpc_read_timeout 60s;
+        grpc_send_timeout 60s;
     }
 
     location ^~ /ss-grpc {
@@ -821,6 +838,8 @@ server {
         grpc_pass grpc://127.0.0.1:10008;
         grpc_set_header X-Real-IP \$client_real_ip;
         grpc_set_header X-Forwarded-For \$client_real_ip;
+        grpc_read_timeout 60s;
+        grpc_send_timeout 60s;
     }
 }
 EOF
@@ -1103,6 +1122,10 @@ cat <<EOF> /etc/xray/config.json
   "policy": {
     "levels": {
       "0": {
+        "handshake": 15,
+        "connIdle": 90,
+        "uplinkOnly": 2,
+        "downlinkOnly": 2,
         "statsUserOnline": true,
         "statsUserDownlink": true,
         "statsUserUplink": true
@@ -1158,6 +1181,24 @@ systemctl daemon-reload >/dev/null 2>&1
 systemctl enable haproxy >/dev/null 2>&1
 systemctl start haproxy >/dev/null 2>&1
 systemctl restart haproxy >/dev/null 2>&1
+
+# Tuning TCP Keepalive & Retransmission untuk deteksi cepat zombie socket
+sed -i '/^[[:space:]]*net\.ipv4\.tcp_keepalive_time[[:space:]]*=/d' /etc/sysctl.conf 2>/dev/null || true
+sed -i '/^[[:space:]]*net\.ipv4\.tcp_keepalive_intvl[[:space:]]*=/d' /etc/sysctl.conf 2>/dev/null || true
+sed -i '/^[[:space:]]*net\.ipv4\.tcp_keepalive_probes[[:space:]]*=/d' /etc/sysctl.conf 2>/dev/null || true
+sed -i '/^[[:space:]]*net\.ipv4\.tcp_retries2[[:space:]]*=/d' /etc/sysctl.conf 2>/dev/null || true
+mkdir -p /etc/sysctl.d
+cat > /etc/sysctl.d/99-xray-keepalive.conf << 'EOF'
+net.ipv4.tcp_keepalive_time = 20
+net.ipv4.tcp_keepalive_intvl = 5
+net.ipv4.tcp_keepalive_probes = 3
+net.ipv4.tcp_retries2 = 8
+EOF
+sysctl -w net.ipv4.tcp_keepalive_time=20 >/dev/null 2>&1 || true
+sysctl -w net.ipv4.tcp_keepalive_intvl=5 >/dev/null 2>&1 || true
+sysctl -w net.ipv4.tcp_keepalive_probes=3 >/dev/null 2>&1 || true
+sysctl -w net.ipv4.tcp_retries2=8 >/dev/null 2>&1 || true
+sysctl --system >/dev/null 2>&1 || true
 
 # Restart All Service
 echo -e "$yell[SERVICE]$NC Restart All Service"

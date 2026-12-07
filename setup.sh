@@ -392,6 +392,29 @@ EOF
 
 tuning_udp_buffer
 
+# // Tuning TCP Keepalive & Retransmission (mempercepat pembersihan zombie socket saat mode pesawat / ganti BTS)
+tuning_tcp_keepalive() {
+    echo -e "[ \033[0;32mINFO\033[0m ] Tuning TCP keepalive & retransmission..."
+    sed -i '/^[[:space:]]*net\.ipv4\.tcp_keepalive_time[[:space:]]*=/d' /etc/sysctl.conf 2>/dev/null || true
+    sed -i '/^[[:space:]]*net\.ipv4\.tcp_keepalive_intvl[[:space:]]*=/d' /etc/sysctl.conf 2>/dev/null || true
+    sed -i '/^[[:space:]]*net\.ipv4\.tcp_keepalive_probes[[:space:]]*=/d' /etc/sysctl.conf 2>/dev/null || true
+    sed -i '/^[[:space:]]*net\.ipv4\.tcp_retries2[[:space:]]*=/d' /etc/sysctl.conf 2>/dev/null || true
+    mkdir -p /etc/sysctl.d
+    cat > /etc/sysctl.d/99-xray-keepalive.conf << 'EOF'
+net.ipv4.tcp_keepalive_time = 20
+net.ipv4.tcp_keepalive_intvl = 5
+net.ipv4.tcp_keepalive_probes = 3
+net.ipv4.tcp_retries2 = 8
+EOF
+    sysctl -w net.ipv4.tcp_keepalive_time=20 >/dev/null 2>&1 || true
+    sysctl -w net.ipv4.tcp_keepalive_intvl=5 >/dev/null 2>&1 || true
+    sysctl -w net.ipv4.tcp_keepalive_probes=3 >/dev/null 2>&1 || true
+    sysctl -w net.ipv4.tcp_retries2=8 >/dev/null 2>&1 || true
+    sysctl --system >/dev/null 2>&1 || true
+}
+
+tuning_tcp_keepalive
+
 # // Enable Receive Packet Steering (RPS) agar interrupt RX UDP/53 terdistribusi ke semua vCPU
 tuning_rps() {
     echo -e "[ \033[0;32mINFO\033[0m ] Mengaktifkan Receive Packet Steering (RPS)..."

@@ -18,7 +18,7 @@ XRAY_IPLOCK_LOG="${XRAY_IPLOCK_LOG:-/root/log-xray-iplock.txt}"
 XRAY_BINARY="${XRAY_BINARY:-/usr/local/bin/xray}"
 XRAY_API_SERVER="${XRAY_API_SERVER:-127.0.0.1:10085}"
 XRAY_DISABLE_ONLINE_API="${XRAY_DISABLE_ONLINE_API:-0}"
-XRAY_IPLOCK_CONFIRM_INTERVAL_SEC="${XRAY_IPLOCK_CONFIRM_INTERVAL_SEC:-10}"
+XRAY_IPLOCK_CONFIRM_INTERVAL_SEC="${XRAY_IPLOCK_CONFIRM_INTERVAL_SEC:-15}"
 XRAY_IPLOCK_WINDOW_SEC="${XRAY_IPLOCK_WINDOW_SEC:-120}"
 XRAY_IPLOCK_SAMPLE_WINDOW_SEC="${XRAY_IPLOCK_SAMPLE_WINDOW_SEC:-75}"
 XRAY_IPLOCK_MIN_HITS="${XRAY_IPLOCK_MIN_HITS:-}"
@@ -29,6 +29,11 @@ XRAY_IPLOCK_SCAN_GRACE_SEC="${XRAY_IPLOCK_SCAN_GRACE_SEC:-5}"
 XRAY_IPLOCK_WARN_TTL_SEC="${XRAY_IPLOCK_WARN_TTL_SEC:-900}"
 XRAY_IPLOCK_LASTSCAN_FILE="${XRAY_IPLOCK_LASTSCAN_FILE:-/run/xray-iplock.lastscan}"
 XRAY_IPLOCK_RUN_LOCK="${XRAY_IPLOCK_RUN_LOCK:-/run/xray-iplock.lock}"
+XRAY_IPLOCK_SS_ENABLE="${XRAY_IPLOCK_SS_ENABLE:-auto}"
+XRAY_IPLOCK_SS_PORTS="${XRAY_IPLOCK_SS_PORTS:-80,443,8080,8880,2080,2082}"
+XRAY_IPLOCK_MIN_SOCKET_BYTES="${XRAY_IPLOCK_MIN_SOCKET_BYTES:-128}"
+XRAY_IPLOCK_STALE_IDLE_MS="${XRAY_IPLOCK_STALE_IDLE_MS:-25000}"
+XRAY_IPLOCK_HANDOVER_WINDOW_SEC="${XRAY_IPLOCK_HANDOVER_WINDOW_SEC:-300}"
 XRAY_SKIP_RESTART="${XRAY_SKIP_RESTART:-0}"
 XRAY_NOW_EPOCH="${XRAY_NOW_EPOCH:-}"
 
@@ -267,7 +272,12 @@ ACTIONS=$(python3 - \
     "$XRAY_BINARY" \
     "$XRAY_API_SERVER" \
     "$XRAY_DISABLE_ONLINE_API" \
-    "$XRAY_IPLOCK_CONFIRM_INTERVAL_SEC" <<'PY'
+    "$XRAY_IPLOCK_CONFIRM_INTERVAL_SEC" \
+    "$XRAY_IPLOCK_SS_ENABLE" \
+    "$XRAY_IPLOCK_SS_PORTS" \
+    "$XRAY_IPLOCK_MIN_SOCKET_BYTES" \
+    "$XRAY_IPLOCK_STALE_IDLE_MS" \
+    "$XRAY_IPLOCK_HANDOVER_WINDOW_SEC" <<'PY'
 import datetime
 from concurrent.futures import ThreadPoolExecutor
 import ipaddress
@@ -297,7 +307,12 @@ import time
     api_server,
     disable_api_s,
     confirm_interval_s,
-) = sys.argv[1:18]
+    ss_enable_s,
+    ss_ports_s,
+    min_sock_bytes_s,
+    stale_idle_ms_s,
+    handover_win_s,
+) = sys.argv[1:23]
 
 window = int(win_s) if win_s.isdigit() and int(win_s) > 0 else 120
 sample_window = int(sample_win_s) if sample_win_s.isdigit() and int(sample_win_s) > 0 else 75
@@ -306,10 +321,42 @@ now_ts = int(now_s) if now_s.isdigit() else int(datetime.datetime.now().timestam
 min_hits = int(min_hits_s) if min_hits_s.isdigit() and int(min_hits_s) >= 1 else (2 if detect_mode == "balanced" else 1)
 active_tail_sec = int(active_tail_s) if active_tail_s.isdigit() and int(active_tail_s) > 0 else 120
 min_persistent_samples = int(min_pers_s) if min_pers_s.isdigit() and int(min_pers_s) >= 1 else 2
-confirm_interval = int(confirm_interval_s) if confirm_interval_s.isdigit() and 0 <= int(confirm_interval_s) <= 30 else 10
+confirm_interval = int(confirm_interval_s) if confirm_interval_s.isdigit() and 0 <= int(confirm_interval_s) <= 30 else 15
+min_socket_bytes = int(min_sock_bytes_s) if min_sock_bytes_s.isdigit() and int(min_sock_bytes_s) >= 1 else 128
+stale_idle_ms = int(stale_idle_ms_s) if stale_idle_ms_s.isdigit() and int(stale_idle_ms_s) >= 1000 else 25000
+handover_window = int(handover_win_s) if handover_win_s.isdigit() and int(handover_win_s) >= 60 else 300
+ss_ports = {p.strip() for p in ss_ports_s.split(",") if p.strip().isdigit()} or {"80", "443"}
 api_clock_start = time.monotonic()
 disable_online_api = disable_api_s == "1"
 global_cutoff = now_ts - window
+
+CF_NETWORKS = tuple(
+    ipaddress.ip_network(cidr)
+    for cidr in (
+        "173.245.48.0/20",
+        "103.21.244.0/22",
+        "103.22.200.0/22",
+        "103.31.4.0/22",
+        "141.101.64.0/18",
+        "108.162.192.0/18",
+        "190.93.240.0/20",
+        "188.114.96.0/20",
+        "197.234.240.0/22",
+        "198.41.128.0/17",
+        "162.158.0.0/15",
+        "104.16.0.0/13",
+        "104.24.0.0/14",
+        "172.64.0.0/13",
+        "131.0.72.0/22",
+        "2400:cb00::/32",
+        "2606:4700::/32",
+        "2803:f800::/32",
+        "2405:b500::/32",
+        "2405:8100::/32",
+        "2a06:98c0::/29",
+        "2c0f:f248::/32",
+    )
+)
 
 just_unlocked = set()
 for item in unlocked_csv.split(","):
@@ -451,7 +498,44 @@ def norm_ip_info(addr):
         net16 = str(ipaddress.ip_network(f"{ip_str}/16", strict=False))
         return (ip_str, 4, net24, net16)
     net64 = str(ipaddress.ip_network(f"{ip_obj}/64", strict=False))
-    return (net64, 6, net64, net64)
+    net48 = str(ipaddress.ip_network(f"{ip_obj}/48", strict=False))
+    return (net64, 6, net64, net48)
+
+def is_cloudflare_ip(addr):
+    try:
+        ip_obj = ipaddress.ip_address(addr.split("/", 1)[0])
+        if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped is not None:
+            ip_obj = ip_obj.ipv4_mapped
+        return any(ip_obj in net for net in CF_NETWORKS)
+    except ValueError:
+        return False
+
+def parse_raw_ip_obj(addr):
+    addr = addr.strip()
+    if not addr:
+        return None
+    if addr.startswith("tcp:") or addr.startswith("udp:"):
+        addr = addr[4:]
+    if addr.startswith("["):
+        end = addr.find("]")
+        if end != -1:
+            addr = addr[1:end]
+    elif ":" in addr:
+        if addr.count(":") == 1:
+            addr = addr.rsplit(":", 1)[0]
+        else:
+            head, tail = addr.rsplit(":", 1)
+            if tail.isdigit() and "." in head:
+                addr = head
+    if addr.startswith("::ffff:"):
+        addr = addr[7:]
+    try:
+        ip_obj = ipaddress.ip_address(addr)
+        if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped is not None:
+            ip_obj = ip_obj.ipv4_mapped
+        return ip_obj
+    except ValueError:
+        return None
 
 def merge_ip_record(bucket, ip_id, family, subnet, ts, hits=1, is_live=False, subnet16=None):
     if subnet16 is None:
@@ -490,26 +574,25 @@ def evaluate_identities(ip_dict, apply_min_hits=True):
         return 0, [], {}
 
     if detect_mode == "balanced":
-        # Group IPv4 records:
-        # First group by subnet16 (same ISP network allocation, e.g. Telkomsel/XL/Indosat /16)
-        by_subnet16 = {}
+        # Group sequential handovers inside the same carrier allocation:
+        # IPv4 by /16 (same /24 uses 5s grace, cross-/24 inside /16 uses 20s)
+        # IPv6 by /48 (mobile carriers rotate /64 prefixes within /48 on handover, 20s grace)
+        by_group = {}
         final_map = {}
         for ip_id, rec in filtered.items():
-            if rec["family"] == 4:
-                by_subnet16.setdefault(rec.get("subnet16", rec["subnet"]), []).append((ip_id, rec))
-            else:
-                final_map[ip_id] = rec
+            grp = rec.get("subnet16") or rec["subnet"]
+            by_group.setdefault((rec["family"], grp), []).append((ip_id, rec))
 
-        for subnet16, items in by_subnet16.items():
+        for (fam, _), items in by_group.items():
             if len(items) == 1:
                 ip_id, rec = items[0]
                 final_map[ip_id] = rec
                 continue
-            # If all items share the exact same /24, check strict sequential rotation (+5s)
-            same_subnet24 = len({rec["subnet"] for _, rec in items}) == 1
-            grace_sec = 5 if same_subnet24 else 20
-            # For inter-subnet /16 roaming (e.g. mobile BTS handover across /24 pools),
-            # check if connections are sequential with a reasonable handover transition window.
+            if fam == 4:
+                same_subnet24 = len({rec["subnet"] for _, rec in items}) == 1
+                grace_sec = 5 if same_subnet24 else 20
+            else:
+                grace_sec = 20
             events = []
             for _, rec in items:
                 events.append((rec["first_ts"], 1))
@@ -522,7 +605,6 @@ def evaluate_identities(ip_dict, apply_min_hits=True):
                 if cur > max_conc:
                     max_conc = cur
             if max_conc <= 1:
-                # Sequential CGNAT / mobile tower handover within the same /16 network -> treat as 1 device
                 items_sorted = sorted(items, key=lambda kv: (kv[1]["last_ts"], kv[0]))
                 rep_ip, rep_rec = items_sorted[-1]
                 merged = dict(rep_rec)
@@ -818,9 +900,310 @@ if mode_op == "sample":
         save_warn_samples(proto, warn_samples_by_proto[proto])
     sys.exit(0)
 
+def read_access_window(target_emails, start_ts, end_ts):
+    """Read bounded access.log tail once for target emails in [start_ts, end_ts]."""
+    if not target_emails or not os.path.isfile(access_log):
+        return {}, False
+    tail_bytes = 2 * 1024 * 1024
+    try:
+        with open(access_log, "rb") as f:
+            offset = max(0, f.seek(0, os.SEEK_END) - tail_bytes)
+            f.seek(offset)
+            data = f.read(tail_bytes)
+    except OSError:
+        return {}, False
+    if offset:
+        data = data.partition(b"\n")[2]
+    complete = data.rpartition(b"\n")[0]
+    activity = {}
+    covers_window = not offset
+    for line in complete.split(b"\n"):
+        if b" accepted " not in line or b" email: " not in line:
+            continue
+        match = line_re.match(line.decode(errors="replace"))
+        if not match:
+            continue
+        stamp, src, email = match.groups()
+        if email not in target_emails and covers_window:
+            continue
+        try:
+            ts = int(datetime.datetime.strptime(stamp, "%Y/%m/%d %H:%M:%S").timestamp())
+        except ValueError:
+            continue
+        if ts <= start_ts:
+            covers_window = True
+        if email not in target_emails or not start_ts <= ts <= end_ts:
+            continue
+        info = norm_ip_info(src)
+        if info is None:
+            continue
+        ip_id, fam, _, _ = info
+        activity.setdefault(email, {}).setdefault(ts, set()).add((ip_id, fam))
+    return activity, covers_window
+
+def enrich_live_records_with_log(email, ip_dict, email_activity):
+    """For balanced CGNAT/IPv6 handover collapse on OnlineMap snapshots, replace
+    synthetic equal timestamps with recent sequential access.log timestamps when
+    every peer inside a /16 (or IPv6 /48) group appears sequentially in the log.
+    """
+    if detect_mode != "balanced" or not email_activity or len(ip_dict) <= 1:
+        return ip_dict
+    by_ip = {}
+    for ts, items in email_activity.items():
+        for ip_id, _ in items:
+            rec = by_ip.setdefault(ip_id, [ts, ts])
+            if ts < rec[0]:
+                rec[0] = ts
+            if ts > rec[1]:
+                rec[1] = ts
+    out = {k: dict(v) for k, v in ip_dict.items()}
+    by_group = {}
+    for ip_id, rec in out.items():
+        grp = (rec["family"], rec.get("subnet16") or rec["subnet"])
+        by_group.setdefault(grp, []).append((ip_id, rec))
+    for (fam, _), items in by_group.items():
+        if len(items) <= 1:
+            continue
+        if not all(ip_id in by_ip for ip_id, _ in items):
+            continue
+        grace_sec = 5 if (fam == 4 and len({r["subnet"] for _, r in items}) == 1) else 20
+        events = []
+        for ip_id, _ in items:
+            f_ts, l_ts = by_ip[ip_id]
+            events.append((f_ts, 1))
+            events.append((l_ts + grace_sec, -1))
+        events.sort(key=lambda x: (x[0], x[1]))
+        cur = 0
+        max_conc = 0
+        for _, delta in events:
+            cur += delta
+            if cur > max_conc:
+                max_conc = cur
+        if max_conc <= 1:
+            for ip_id, rec in items:
+                f_ts, l_ts = by_ip[ip_id]
+                rec["first_ts"] = f_ts
+                rec["last_ts"] = l_ts
+    return out
+
+def identity_groups_of(ip_dict):
+    groups = set()
+    for rec in ip_dict.values():
+        fam = rec.get("family", 4)
+        grp = rec.get("subnet16") or rec.get("subnet") or ""
+        if grp:
+            groups.add(f"{fam}:{grp}")
+    return groups
+
+def is_ss_available():
+    if ss_enable_s == "0":
+        return False
+    if ss_enable_s == "1":
+        return True
+    try:
+        proc = subprocess.run(["ss", "-H", "-tln"], capture_output=True, text=True, timeout=2)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    if proc.returncode != 0:
+        return False
+    for line in proc.stdout.splitlines():
+        parts = line.split()
+        if len(parts) < 4 or parts[0] != "LISTEN":
+            continue
+        lport = parts[3].rsplit(":", 1)[-1]
+        if lport in ss_ports:
+            return True
+    return False
+
+def collect_ss_snapshot():
+    """Collect established HAProxy frontend sockets and kernel TCP activity counters."""
+    by_ip = {}
+    cf_edges_active = False
+    try:
+        proc = subprocess.run(["ss", "-H", "-tnoi", "state", "established"], capture_output=True, text=True, timeout=3)
+    except (OSError, subprocess.SubprocessError):
+        return by_ip, cf_edges_active, False
+    if proc.returncode != 0:
+        return by_ip, cf_edges_active, False
+
+    current = None
+    for raw_line in proc.stdout.splitlines():
+        if not raw_line.strip():
+            continue
+        if raw_line[0].isspace() and current is not None:
+            for key, pattern in (
+                ("bytes_received", r"\bbytes_received:(\d+)\b"),
+                ("bytes_acked", r"\bbytes_acked:(\d+)\b"),
+                ("lastrcv", r"\blastrcv:(\d+)\b"),
+                ("lastack", r"\blastack:(\d+)\b"),
+                ("lastsnd", r"\blastsnd:(\d+)\b"),
+            ):
+                m = re.search(pattern, raw_line)
+                if m:
+                    current[key] = int(m.group(1))
+            rm = re.search(r"\bretrans:(\d+)/(\d+)\b", raw_line)
+            if rm:
+                current["cur_retrans"] = int(rm.group(1))
+                current["total_retrans"] = int(rm.group(2))
+            continue
+
+        fields = raw_line.split()
+        if fields[0] in ("State", "Recv-Q", "Netid"):
+            current = None
+            continue
+        if fields[0] == "ESTAB":
+            fields = fields[1:]
+        elif not fields[0].isdigit():
+            current = None
+            continue
+        if len(fields) < 4 or ":" not in fields[2] or ":" not in fields[3]:
+            current = None
+            continue
+
+        local_addr, remote_addr = fields[2], fields[3]
+        local_port = local_addr.rsplit(":", 1)[-1]
+        if local_port not in ss_ports:
+            current = None
+            continue
+
+        raw_ip_obj = parse_raw_ip_obj(remote_addr)
+        if raw_ip_obj is None or raw_ip_obj.is_loopback or raw_ip_obj.is_unspecified:
+            current = None
+            continue
+        if any(raw_ip_obj in net for net in CF_NETWORKS):
+            cf_edges_active = True
+            current = None
+            continue
+
+        info = norm_ip_info(remote_addr)
+        if info is None:
+            current = None
+            continue
+        ip_id = info[0]
+        sock = {
+            "key": f"{local_addr}|{remote_addr}",
+            "bytes_received": None,
+            "bytes_acked": None,
+            "lastrcv": None,
+            "lastack": None,
+            "lastsnd": None,
+            "cur_retrans": 0,
+            "total_retrans": 0,
+        }
+        by_ip.setdefault(ip_id, {})[sock["key"]] = sock
+        current = sock
+    return by_ip, cf_edges_active, True
+
+def classify_ip_socket_activity(ip_id, ss_snapshots, ip_owner_count):
+    """Classify ip_id using kernel socket telemetry collected during confirmation.
+    Returns one of: FLOWING, IDLE_ALIVE, STALE_ZOMBIE, CLOUDFLARE_OR_CLOSED, SHARED_AMBIGUOUS, UNKNOWN.
+    """
+    if not ss_snapshots:
+        return "UNKNOWN"
+    if ip_owner_count.get(ip_id, 1) > 1:
+        return "SHARED_AMBIGUOUS"
+
+    first_t, _, _ = ss_snapshots[0]
+    last_t, last_by_ip, _ = ss_snapshots[-1]
+    elapsed_sec = max(0.0, last_t - first_t)
+    cf_seen = any(cf for _, _, cf in ss_snapshots)
+
+    first_seen_by_sock = {}
+    all_socks_ever = False
+    new_active_socket = False
+    for idx, (_, by_ip, _) in enumerate(ss_snapshots):
+        socks = by_ip.get(ip_id, {})
+        if socks:
+            all_socks_ever = True
+        for skey, srec in socks.items():
+            if skey not in first_seen_by_sock:
+                first_seen_by_sock[skey] = (idx, srec)
+                if idx > 0:
+                    rx = srec.get("bytes_received") or 0
+                    ack = srec.get("bytes_acked") or 0
+                    lastrcv = srec.get("lastrcv")
+                    if rx >= min_socket_bytes or ack >= min_socket_bytes or (lastrcv is not None and lastrcv < stale_idle_ms):
+                        new_active_socket = True
+
+    if not all_socks_ever:
+        return "CLOUDFLARE_OR_CLOSED" if cf_seen else "STALE_ZOMBIE"
+
+    if new_active_socket:
+        return "FLOWING"
+
+    last_socks = last_by_ip.get(ip_id, {})
+    if not last_socks:
+        return "STALE_ZOMBIE"
+
+    has_any_metrics = False
+    any_fresh_rcv = False
+    any_alive_ack = False
+
+    for skey, s_last in last_socks.items():
+        _, s_first = first_seen_by_sock[skey]
+        rx0, rx1 = s_first.get("bytes_received"), s_last.get("bytes_received")
+        ak0, ak1 = s_first.get("bytes_acked"), s_last.get("bytes_acked")
+        if rx0 is not None and rx1 is not None:
+            has_any_metrics = True
+            if (rx1 - rx0) >= min_socket_bytes:
+                return "FLOWING"
+        if ak0 is not None and ak1 is not None:
+            has_any_metrics = True
+            if (ak1 - ak0) >= min_socket_bytes:
+                return "FLOWING"
+
+        lastrcv = s_last.get("lastrcv")
+        lastack = s_last.get("lastack")
+        cur_retrans = s_last.get("cur_retrans", 0)
+        if lastrcv is not None:
+            has_any_metrics = True
+            if lastrcv < stale_idle_ms and cur_retrans == 0:
+                any_fresh_rcv = True
+        if lastack is not None:
+            has_any_metrics = True
+            if lastack < stale_idle_ms and cur_retrans == 0:
+                any_alive_ack = True
+
+    if not has_any_metrics:
+        return "SHARED_AMBIGUOUS"
+    if elapsed_sec < 2.0:
+        if any_fresh_rcv:
+            return "FLOWING"
+        if any_alive_ack:
+            return "IDLE_ALIVE"
+        return "STALE_ZOMBIE"
+
+    # Over multi-second confirmation (>=2s), zero byte delta on all sockets:
+    # fresh data packet (<stale_idle_ms) counts as FLOWING; fresh ACK without
+    # retransmission means peer is alive & idle; otherwise socket is dead zombie.
+    if any_fresh_rcv:
+        return "FLOWING"
+    if any_alive_ack:
+        return "IDLE_ALIVE"
+    return "STALE_ZOMBIE"
+
 for proto, w_user in clear_ops:
     warn_samples_by_proto[proto].pop(w_user, None)
     print(f"CLEAR|{proto}|{w_user}")
+
+# For balanced mode, enrich OnlineMap snapshots with recent access.log timestamps
+# ONLY when an active API user appears over limit (never when API shows <= limit).
+log_enrich_targets = set()
+if detect_mode == "balanced" and mode_op == "scan":
+    for email, entries in candidates.items():
+        if email not in online_api_data:
+            continue
+        raw_ips = online_api_data[email]
+        if not raw_ips:
+            continue
+        min_lim = min(item[3] for item in entries)
+        eff_raw, _, _ = evaluate_identities(raw_ips, apply_min_hits=True)
+        if eff_raw > min_lim:
+            log_enrich_targets.add(email)
+
+enrich_activity = {}
+if log_enrich_targets:
+    enrich_activity, _ = read_access_window(log_enrich_targets, now_ts - handover_window, now_ts + 60)
 
 pending_locks = []
 for email, entries in sorted(candidates.items()):
@@ -830,6 +1213,8 @@ for email, entries in sorted(candidates.items()):
             if valid_warn:
                 continue
         full_ips = get_user_ip_dict(proto, email, prefer_tail=False)
+        if email in enrich_activity:
+            full_ips = enrich_live_records_with_log(email, full_ips, enrich_activity[email])
         eff_full, ips_full, collapsed_full = evaluate_identities(full_ips, apply_min_hits=True)
 
         if not valid_warn:
@@ -841,6 +1226,8 @@ for email, entries in sorted(candidates.items()):
                     "violation_ticks": 1,
                     "post_warn_consec": 0,
                     "post_warn_max_consec": 0,
+                    "strike1_ids": sorted(collapsed_full.keys()),
+                    "strike1_groups": sorted(identity_groups_of(collapsed_full)),
                     "ips": {
                         ip_id: {
                             "first_seen": rec["first_ts"],
@@ -867,7 +1254,42 @@ for email, entries in sorted(candidates.items()):
 
         # valid_warn == True: evaluate whether violation persisted
         tail_ips = get_user_ip_dict(proto, email, prefer_tail=True)
+        if email in enrich_activity:
+            tail_ips = enrich_live_records_with_log(email, tail_ips, enrich_activity[email])
         st = update_sample_state(proto, email, warn_ts, ip_limit, tail_ips)
+
+        # In balanced mode, if all networks/towers changed completely since Strike 1,
+        # reset the warning instead of escalating an unrelated roaming event to LOCK.
+        if detect_mode == "balanced":
+            s1_ids = set(st.get("strike1_ids") or [])
+            s1_groups = set(st.get("strike1_groups") or [])
+            cur_ids = set(collapsed_full.keys())
+            cur_groups = identity_groups_of(collapsed_full)
+            if s1_groups and not (s1_ids & cur_ids) and not (s1_groups & cur_groups):
+                warn_samples_by_proto[proto][email] = {
+                    "warn_ts": now_ts,
+                    "last_sample_ts": now_ts,
+                    "sample_ticks": 1,
+                    "violation_ticks": 1,
+                    "post_warn_consec": 0,
+                    "post_warn_max_consec": 0,
+                    "strike1_ids": sorted(cur_ids),
+                    "strike1_groups": sorted(cur_groups),
+                    "ips": {
+                        ip_id: {
+                            "first_seen": rec["first_ts"],
+                            "last_seen": rec["last_ts"],
+                            "ticks": 1,
+                            "family": rec["family"],
+                            "subnet": rec["subnet"],
+                            "subnet16": rec.get("subnet16", rec["subnet"]),
+                        }
+                        for ip_id, rec in collapsed_full.items()
+                    },
+                }
+                print(f"WARN|{proto}|{email}|{uuid_val}|{exp}|{eff_full}|{ip_limit}|{','.join(ips_full)}")
+                continue
+
         sample_ticks = st.get("sample_ticks", 1)
 
         if detect_mode == "balanced" and sample_ticks >= 3:
@@ -901,82 +1323,102 @@ for email, entries in sorted(candidates.items()):
                 warn_samples_by_proto[proto].pop(email, None)
                 print(f"CLEAR|{proto}|{email}")
 
-def is_ipv4_handover(activity, active_since):
-    # Only recent client transitions can excuse two concurrently listed IPs.
-    activity = {ts: ips for ts, ips in activity.items() if ts >= active_since}
-    shared = [ts for ts, ips in activity.items() if len(ips) == 2]
+def is_pair_sequential_handover(ip_a, ip_b, email_activity, confirm_start_ts):
+    """Detect whether (ip_a, ip_b) represents one device migrating (one-way A->B
+    or single blink A->B->A) rather than concurrent multi-device usage.
+    """
+    pair = {ip_a, ip_b}
+    pair_secs = {}
+    ts_a = []
+    ts_b = []
+    for ts in sorted(email_activity):
+        ips = {ip for ip, _ in email_activity[ts]} & pair
+        if not ips:
+            continue
+        pair_secs[ts] = ips
+        if ip_a in ips:
+            ts_a.append(ts)
+        if ip_b in ips:
+            ts_b.append(ts)
+    if not ts_a or not ts_b:
+        return False
+
+    shared = [ts for ts, ips in pair_secs.items() if len(ips) == 2]
     if len(shared) > 1:
         return False
+
+    # Pattern 1: Clean one-way handover (A -> B or B -> A) with any offline gap >= 0s.
+    # Require temporal ordering so simultaneous single-second hits are not treated as handover.
+    for older_ts, newer_ts in ((ts_a, ts_b), (ts_b, ts_a)):
+        if older_ts[0] < newer_ts[-1] and older_ts[-1] <= newer_ts[0] + 2:
+            if not shared or (older_ts[-1] <= shared[0] <= newer_ts[0]):
+                return True
+
+    # Pattern 2: Single reconnect blink (A -> B -> A) inside handover window,
+    # with no simultaneous activity during confirmation [confirm_start_ts..].
+    conf_ips = {ip for ts, ips in pair_secs.items() if ts >= confirm_start_ts for ip in ips}
+    if len(conf_ips) > 1:
+        return False
     runs = []
-    for ts, ips in sorted(activity.items()):
+    for ts, ips in sorted(pair_secs.items()):
         if len(ips) != 1:
             continue
         ip = next(iter(ips))
-        if runs and ts - runs[-1][1][-1] > 5:
-            return False
         if not runs or ip != runs[-1][0]:
             runs.append((ip, []))
         runs[-1][1].append(ts)
-    if len(runs) != 3 or any(len(seconds) < 3 for _, seconds in runs):
-        # Also check for clean one-way handover (A -> B migration) within 30s
-        if len(runs) == 2 and all(len(seconds) >= 2 for _, seconds in runs):
-            # Two distinct IPs, sequential run
-            return not shared or (before_leg := runs[0][1][-1]) <= shared[0] <= runs[1][1][0]
-        return False
-    return not shared or any(
-        before[1][-1] < shared[0] < after[1][0]
-        for before, after in zip(runs, runs[1:])
-    )
+    if len(runs) == 3 and all(len(secs) >= 2 for _, secs in runs):
+        # Must include recent transition (last 180s) so stale past blinks don't excuse current dual-use
+        if runs[-1][1][-1] >= confirm_start_ts - 180:
+            return not shared or any(
+                before[1][-1] < shared[0] < after[1][0]
+                for before, after in zip(runs, runs[1:])
+            )
+    return False
 
+def collapse_handovers_for_email(live_dict, email_activity, covers_window):
+    if not covers_window or not email_activity or len(live_dict) <= 1:
+        return live_dict, []
+    live_ids = set(live_dict.keys())
+    live_ts = [ts for ts, items in email_activity.items() for ip_id, _ in items if ip_id in live_ids]
+    if not live_ts:
+        return live_dict, []
+    earliest_live_ts = min(live_ts)
 
-def recent_handover_emails(ipv4_by_email, end_ts):
-    # Read once for all candidates, only after live confirmation. Include new
-    # activity during confirmation so it can disprove the handover pattern.
-    if not ipv4_by_email or not os.path.isfile(access_log):
-        return set()
-    window_start_ts = now_ts - 180
-    confirmation_start_ts = now_ts - 30
-    tail_bytes = 1024 * 1024
-    try:
-        with open(access_log, "rb") as f:
-            offset = max(0, f.seek(0, os.SEEK_END) - tail_bytes)
-            f.seek(offset)
-            data = f.read(tail_bytes)
-    except OSError:
-        return set()
-    if offset:
-        data = data.partition(b"\n")[2]
-    complete = data.rpartition(b"\n")[0]
-    activity = {}
-    other_ipv4 = set()
-    covers_window = not offset
-    for line in complete.split(b"\n"):
-        match = line_re.match(line.decode(errors="replace"))
-        if not match:
-            continue
-        stamp, src, email = match.groups()
-        if email not in ipv4_by_email and covers_window:
-            continue
-        try:
-            ts = int(datetime.datetime.strptime(stamp, "%Y/%m/%d %H:%M:%S").timestamp())
-        except ValueError:
-            continue
-        if ts <= window_start_ts:
-            covers_window = True
-        if email not in ipv4_by_email or not window_start_ts <= ts <= end_ts:
-            continue
-        info = norm_ip_info(src)
-        if info is None or info[1] != 4:
-            continue
-        if info[0] not in ipv4_by_email[email]:
-            other_ipv4.add(email)
-            continue
-        activity.setdefault(email, {}).setdefault(ts, set()).add(info[0])
-    if not covers_window:
-        return set()
-    return {email for email, seconds in activity.items()
-            if email not in other_ipv4 and is_ipv4_handover(seconds, confirmation_start_ts)}
+    # Disqualify only if a non-live 3rd IP overlapped/interleaved after the live pair began.
+    for ts, items in email_activity.items():
+        for ip_id, _ in items:
+            if ip_id not in live_ids and ts >= earliest_live_ts:
+                return live_dict, []
 
+    working = {ip_id: dict(rec) for ip_id, rec in live_dict.items()}
+    collapsed_families = []
+    changed = True
+    while changed:
+        changed = False
+        keys = sorted(working.keys())
+        for i in range(len(keys)):
+            for j in range(i + 1, len(keys)):
+                a, b = keys[i], keys[j]
+                if working[a]["family"] != working[b]["family"]:
+                    continue
+                if is_pair_sequential_handover(a, b, email_activity, now_ts):
+                    # Keep the most recently seen IP in access.log as representative
+                    last_a = max(ts for ts, items in email_activity.items() if any(ip == a for ip, _ in items))
+                    last_b = max(ts for ts, items in email_activity.items() if any(ip == b for ip, _ in items))
+                    keep, drop = (b, a) if last_b >= last_a else (a, b)
+                    merged = dict(working[keep])
+                    merged["first_ts"] = min(working[a]["first_ts"], working[b]["first_ts"])
+                    merged["last_ts"] = max(working[a]["last_ts"], working[b]["last_ts"])
+                    merged["hits"] = working[a]["hits"] + working[b]["hits"]
+                    working[keep] = merged
+                    del working[drop]
+                    collapsed_families.append(working[keep]["family"])
+                    changed = True
+                    break
+            if changed:
+                break
+    return working, collapsed_families
 
 # Confirm only prospective locks; all users share three batched API calls.
 # Never union observations: require the same over-limit identities to survive
@@ -985,12 +1427,19 @@ confirming = {(proto, email): (uuid_val, exp, ip_limit)
               for proto, email, uuid_val, exp, ip_limit in pending_locks}
 stable_ips = {}
 confirmation_evidence = {}
+ss_enabled = bool(confirming) and is_ss_available()
+ss_snapshots = []
+
 for sample in range(3):
     if not confirming:
         break
     if sample:
         time.sleep(confirm_interval)
     live_data, live_errors, live_observed = fetch_online_api({email for _, email in confirming})
+    if ss_enabled:
+        ss_by_ip, ss_cf_active, ss_ok = collect_ss_snapshot()
+        if ss_ok:
+            ss_snapshots.append((time.monotonic(), ss_by_ip, ss_cf_active))
     for key, (_, _, ip_limit) in list(confirming.items()):
         proto, email = key
         if email not in live_data:
@@ -1020,32 +1469,71 @@ for sample in range(3):
             print(f"DEFER|{proto}|{email}|live_identities_changed")
             del confirming[key]
 
+# Compute per-IP owner count from full API snapshot + final confirmation snapshot
+ip_owner_sets = {}
+for src_map in (online_api_data, live_data if confirming else {}):
+    for owner_email, owner_ips in src_map.items():
+        for ip_id in owner_ips:
+            ip_owner_sets.setdefault(ip_id, set()).add(owner_email)
+ip_owner_count = {ip_id: len(owners) for ip_id, owners in ip_owner_sets.items()}
+
+flowing_over_limit = set()
+stale_filtered_keys = set()
+if detect_mode == "balanced" and ss_snapshots and confirming:
+    for key, (_, _, ip_limit) in list(confirming.items()):
+        proto, email = key
+        current = live_data.get(email, {})
+        statuses = {
+            ip_id: classify_ip_socket_activity(ip_id, ss_snapshots, ip_owner_count)
+            for ip_id in current
+        }
+        non_stale = {ip_id: rec for ip_id, rec in current.items() if statuses[ip_id] != "STALE_ZOMBIE"}
+        if len(non_stale) < len(current):
+            active_count, _, _ = evaluate_identities(non_stale, apply_min_hits=False)
+            if active_count <= ip_limit:
+                stale_filtered_keys.add(key)
+                continue
+        flowing_only = {ip_id: rec for ip_id, rec in current.items() if statuses[ip_id] == "FLOWING"}
+        flow_count, _, _ = evaluate_identities(flowing_only, apply_min_hits=False)
+        if flow_count > ip_limit:
+            flowing_over_limit.add(key)
+
 handover_candidates = {}
-if detect_mode == "balanced":
+handover_activity = {}
+handover_covers = False
+if detect_mode == "balanced" and confirming:
     for key, (_, _, ip_limit) in confirming.items():
+        if key in stale_filtered_keys or key in flowing_over_limit:
+            continue
         _, email = key
-        if ip_limit != 1:
-            continue
-        ipv4 = {ip for ip, rec in live_data[email].items() if rec["family"] == 4}
-        if len(ipv4) != 2 or not ipv4 <= stable_ips[key]:
-            continue
-        # Exactly the same IPv4 pair throughout; a separate IPv6 excess
-        # or a third IPv4 must not be excused by a two-address handover.
-        if any(s["count"] != 2 or len(s["ips"]) > 3 for s in confirmation_evidence[key]):
-            continue
-        handover_candidates[key] = ipv4
-handover_emails = recent_handover_emails(
-    {email: ipv4 for (_, email), ipv4 in handover_candidates.items()},
-    now_ts + int(time.monotonic() - api_clock_start),
-)
+        handover_candidates[key] = live_data[email]
+    if handover_candidates:
+        end_ts = now_ts + int(time.monotonic() - api_clock_start)
+        handover_activity, handover_covers = read_access_window(
+            {email for _, email in handover_candidates},
+            now_ts - handover_window,
+            end_ts,
+        )
 
 for (proto, email), (uuid_val, exp, ip_limit) in confirming.items():
     if time.monotonic() - live_observed[email] > 3:
         print(f"DEFER|{proto}|{email}|stale_api_snapshot")
         continue
-    if (proto, email) in handover_candidates and email in handover_emails:
-        print(f"DEFER|{proto}|{email}|ipv4_handover_pattern")
+    if (proto, email) in stale_filtered_keys:
+        print(f"DEFER|{proto}|{email}|stale_peer_no_traffic")
         continue
+    if (proto, email) in handover_candidates:
+        collapsed_map, collapsed_fams = collapse_handovers_for_email(
+            live_data[email],
+            handover_activity.get(email, {}),
+            handover_covers,
+        )
+        if collapsed_fams:
+            ho_count, _, _ = evaluate_identities(collapsed_map, apply_min_hits=False)
+            if ho_count <= ip_limit:
+                reason = "ipv4_handover_pattern" if 4 in collapsed_fams else "ipv6_handover_pattern"
+                print(f"DEFER|{proto}|{email}|{reason}")
+                continue
     evidence = json.dumps(confirmation_evidence[(proto, email)], separators=(",", ":"))
     # Log the final CURRENT snapshot, never historical IPs absent from it.
     count, ips, _ = evaluate_identities(live_data[email], apply_min_hits=False)
