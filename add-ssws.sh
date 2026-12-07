@@ -29,6 +29,14 @@ export CYAN='\033[0;36m'
 export LIGHT='\033[0;37m'
 export NC='\033[0m'
 
+XRAY_API_LIB="${XRAY_API_LIB:-/usr/lib/xray-api.sh}"
+if [[ ! -r "$XRAY_API_LIB" && -r "$(dirname "${BASH_SOURCE[0]}")/xray-api.sh" ]]; then
+    XRAY_API_LIB="$(dirname "${BASH_SOURCE[0]}")/xray-api.sh"
+fi
+if [[ -r "$XRAY_API_LIB" ]]; then
+    . "$XRAY_API_LIB"
+fi
+
 # // Export Banner Status Information
 export EROR="[${RED} EROR ${NC}]"
 export INFO="[${YELLOW} INFO ${NC}]"
@@ -130,7 +138,11 @@ nonsslinkws="ss://${shadowsocks_base64e}@${domain}:80?path=/ss-ws&security=none&
 sslinkgrpc="ss://${shadowsocks_base64e}@${domain}:443?mode=gun&security=tls&encryption=none&type=grpc&serviceName=ss-grpc&sni=bug.com#${user}"
 nonsslinkgrpc="ss://${shadowsocks_base64e}@${domain}:80?mode=gun&security=none&encryption=none&type=grpc&serviceName=ss-grpc&sni=bug.com#${user}"
 
-systemctl restart xray
+if declare -F xray_sync_user_add >/dev/null 2>&1; then
+    xray_sync_user_add ssws "$user" "$uuid" "$cipher"
+else
+    systemctl restart xray
+fi
 #buatshadowsocks custom
 rm -rf /tmp/log
 rm -rf /tmp/log1
@@ -346,7 +358,11 @@ cat > /home/vps/public_html/sodosokgrpc-$user.txt <<-END
   "stats": {}
 }
 END
-systemctl restart xray > /dev/null 2>&1
+if declare -F xray_api_has_handler >/dev/null 2>&1 && xray_api_has_handler ssws; then
+    :
+else
+    systemctl restart xray > /dev/null 2>&1
+fi
 service cron restart > /dev/null 2>&1
 clear && printf '\033[3J'
 echo -e "${BIRed} ╔══════════════════════════════════════════════════════════╗${NC}" | tee -a /etc/log-create-user.log

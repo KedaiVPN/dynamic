@@ -5,6 +5,14 @@
 protocol="$1"
 user="$2"
 
+XRAY_API_LIB="${XRAY_API_LIB:-/usr/lib/xray-api.sh}"
+if [[ ! -r "$XRAY_API_LIB" && -r "$(dirname "${BASH_SOURCE[0]}")/../xray-api.sh" ]]; then
+    XRAY_API_LIB="$(dirname "${BASH_SOURCE[0]}")/../xray-api.sh"
+fi
+if [[ -r "$XRAY_API_LIB" ]]; then
+    . "$XRAY_API_LIB"
+fi
+
 if [[ -z "$protocol" || -z "$user" ]]; then
   echo '{"status": "error", "message": "Missing arguments"}'
   exit 1
@@ -31,7 +39,11 @@ esac
 sed -i "/^$user $protocol /d" /etc/expired-users.db
 sed -i "/^$user /d" "/etc/xray/limit/$protocol" "/etc/xray/limit/lock-$protocol" "/etc/xray/limit/ip-$protocol" "/etc/xray/limit/iplock-$protocol" "/etc/xray/limit/warn-$protocol" "/etc/xray/limit/lastunlock-$protocol" "/etc/xray/limit/usage-$protocol" 2>/dev/null || true
 
-systemctl restart xray >/dev/null 2>&1
+if declare -F xray_sync_user_remove >/dev/null 2>&1; then
+    xray_sync_user_remove "$protocol" "$user"
+else
+    systemctl restart xray >/dev/null 2>&1
+fi
 
 cat <<EOF
 {

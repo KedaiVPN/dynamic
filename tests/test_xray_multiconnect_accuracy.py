@@ -535,6 +535,14 @@ if len(args) >= 2 and args[0] == 'api' and args[1] in ('rmu', 'adu'):
     if os.environ.get('FAIL_RMU') == '1' and args[1] == 'rmu':
         print('rpc error: unknown service HandlerService', file=sys.stderr)
         sys.exit(1)
+    if args[1] == 'adu':
+        n = len(rec['payload'].get('inbounds') or [])
+        for ib in rec['payload'].get('inbounds') or []:
+            print(f"processing inbound: {ib.get('tag')}")
+            print("result: ok")
+        print(f"Added {n} user(s) in total.")
+    else:
+        print("Removed 1 user(s) in total.")
     sys.exit(0)
 print((base / 'api_payload.json').read_text())
 ''')

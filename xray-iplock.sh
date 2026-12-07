@@ -51,6 +51,15 @@ if [[ -f "$STATUS_NOTIF_LIB" ]]; then
     . "$STATUS_NOTIF_LIB"
 fi
 
+XRAY_API_LIB="${XRAY_API_LIB:-/usr/lib/xray-api.sh}"
+if [[ ! -r "$XRAY_API_LIB" && -r "$(dirname "${BASH_SOURCE[0]}")/xray-api.sh" ]]; then
+    XRAY_API_LIB="$(dirname "${BASH_SOURCE[0]}")/xray-api.sh"
+fi
+if [[ -r "$XRAY_API_LIB" ]]; then
+    # shellcheck disable=SC1090
+    . "$XRAY_API_LIB"
+fi
+
 mkdir -p "$XRAY_LIMIT_DIR"
 mkdir -p "$(dirname "$XRAY_IPLOCK_RUN_LOCK")" "$(dirname "$XRAY_IPLOCK_LASTSCAN_FILE")" "$(dirname "$XRAY_IPLOCK_LOG")"
 touch "$XRAY_IPLOCK_LOG"
@@ -170,99 +179,24 @@ inject_user_config() {
     esac
 }
 
-xray_api_tags_for_proto() {
-    local proto="$1"
-    python3 - "$XRAY_CONFIG" "$proto" <<'PY' 2>/dev/null || true
-import json, re, sys
-cfg_path, proto = sys.argv[1], sys.argv[2]
-with open(cfg_path, "r", errors="replace") as f:
-    raw = f.read()
-cleaned = re.sub(r"^\s*#.*$", "", raw, flags=re.M)
-data = json.loads(cleaned)
-services = (data.get("api") or {}).get("services") or []
-if "HandlerService" not in services:
-    sys.exit(0)
-tags = []
-for ib in data.get("inbounds") or []:
-    if isinstance(ib, dict) and ib.get("protocol") == proto and ib.get("tag"):
-        tags.append(str(ib["tag"]))
-for t in tags:
-    print(t)
-PY
-}
-
-xray_api_hot_reload_enabled() {
+xray_iplock_hot_reload_enabled() {
     [[ "$XRAY_IPLOCK_API_HOT_RELOAD" == "0" ]] && return 1
     if [[ "$XRAY_IPLOCK_API_HOT_RELOAD" == "auto" && "$XRAY_SKIP_RESTART" == "1" ]]; then
         return 1
     fi
-    [[ "$XRAY_DISABLE_ONLINE_API" == "1" ]] && return 1
-    [[ -x "$XRAY_BINARY" ]] || return 1
     return 0
 }
 
-xray_api_remove_user() {
-    local proto="$1" user="$2"
-    xray_api_hot_reload_enabled || return 1
-    local tags_raw tag out rc ok_count=0
-    tags_raw=$(xray_api_tags_for_proto "$proto")
-    [[ -n "$tags_raw" ]] || return 1
-    while IFS= read -r tag; do
-        [[ -n "$tag" ]] || continue
-        rc=0
-        out=$("$XRAY_BINARY" api rmu --server="$XRAY_API_SERVER" -tag="$tag" "$user" 2>&1) || rc=$?
-        if (( rc == 0 )); then
-            ok_count=$((ok_count + 1))
-        elif grep -qi "not found" <<< "$out"; then
-            continue
-        else
-            return 1
-        fi
-    done <<< "$tags_raw"
-    (( ok_count > 0 ))
+xray_iplock_api_remove_user() {
+    xray_iplock_hot_reload_enabled || return 1
+    declare -F xray_api_remove_user >/dev/null 2>&1 || return 1
+    xray_api_remove_user "$1" "$2"
 }
 
-xray_api_add_user() {
-    local proto="$1" user="$2" uuid="$3"
-    xray_api_hot_reload_enabled || return 1
-    local tags_raw tmp_json out rc
-    tags_raw=$(xray_api_tags_for_proto "$proto")
-    [[ -n "$tags_raw" ]] || return 1
-    tmp_json=$(mktemp --suffix=.json "${XRAY_LIMIT_DIR}/adu-${proto}.XXXXXX" 2>/dev/null || mktemp "${XRAY_LIMIT_DIR}/adu-${proto}.XXXXXX.json")
-    if ! python3 - "$proto" "$user" "$uuid" "$tmp_json" "$tags_raw" <<'PY' 2>/dev/null
-import json, sys
-proto, user, uuid_val, out_path, tags_raw = sys.argv[1:6]
-tags = [line.strip() for line in tags_raw.splitlines() if line.strip()]
-if not tags:
-    sys.exit(1)
-if proto == "vmess":
-    client = {"id": uuid_val, "alterId": 0, "email": user}
-elif proto == "vless":
-    client = {"id": uuid_val, "email": user}
-elif proto == "trojan":
-    client = {"password": uuid_val, "email": user}
-else:
-    sys.exit(1)
-payload = {
-    "inbounds": [
-        {"tag": t, "protocol": proto, "settings": {"clients": [client]}}
-        for t in tags
-    ]
-}
-with open(out_path, "w") as f:
-    json.dump(payload, f)
-PY
-    then
-        rm -f "$tmp_json"
-        return 1
-    fi
-    rc=0
-    out=$("$XRAY_BINARY" api adu --server="$XRAY_API_SERVER" "$tmp_json" 2>&1) || rc=$?
-    rm -f "$tmp_json"
-    if (( rc == 0 )) || grep -qi "already exists" <<< "$out"; then
-        return 0
-    fi
-    return 1
+xray_iplock_api_add_user() {
+    xray_iplock_hot_reload_enabled || return 1
+    declare -F xray_api_add_user >/dev/null 2>&1 || return 1
+    xray_api_add_user "$1" "$2" "$3"
 }
 
 NEED_RESTART=0
@@ -309,7 +243,7 @@ for proto in vmess vless trojan; do
             if declare -F send_account_status_notif >/dev/null 2>&1; then
                 send_account_status_notif "$proto" "$user" "unlocked" "autolock_expired" "{}"
             fi
-            if ! xray_api_add_user "$proto" "$user" "$uuid"; then
+            if ! xray_iplock_api_add_user "$proto" "$user" "$uuid"; then
                 NEED_RESTART=1
             fi
         else
@@ -2044,7 +1978,7 @@ if [[ -n "$ACTIONS" ]]; then
                 if declare -F send_account_status_notif >/dev/null 2>&1; then
                     send_account_status_notif "$proto" "$user" "locked" "multi_ip" "{\"ip_count\":${ip_count},\"ip_limit\":${ip_limit},\"duration_min\":${DURATION_MIN},\"ips\":\"${ips_csv}\"}"
                 fi
-                if ! xray_api_remove_user "$proto" "$user"; then
+                if ! xray_iplock_api_remove_user "$proto" "$user"; then
                     NEED_RESTART=1
                 fi
                 ;;

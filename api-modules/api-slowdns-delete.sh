@@ -7,6 +7,14 @@ if [[ ! -r "$SLOWDNS_ACCOUNT_LOCK_CLI" ]]; then
     SLOWDNS_ACCOUNT_LOCK_CLI="$(dirname "${BASH_SOURCE[0]}")/../slowdns-account-lock.py"
 fi
 
+XRAY_API_LIB="${XRAY_API_LIB:-/usr/lib/xray-api.sh}"
+if [[ ! -r "$XRAY_API_LIB" && -r "$(dirname "${BASH_SOURCE[0]}")/../xray-api.sh" ]]; then
+    XRAY_API_LIB="$(dirname "${BASH_SOURCE[0]}")/../xray-api.sh"
+fi
+if [[ -r "$XRAY_API_LIB" ]]; then
+    . "$XRAY_API_LIB"
+fi
+
 user="$1"
 
 if [[ -z "$user" ]]; then
@@ -57,7 +65,11 @@ if [ -f /etc/xray/config.json ]; then
     sed -i "/^$user /d" "/etc/xray/limit/vmess" "/etc/xray/limit/lock-vmess" "/etc/xray/limit/ip-vmess" "/etc/xray/limit/iplock-vmess" "/etc/xray/limit/warn-vmess" "/etc/xray/limit/lastunlock-vmess" "/etc/xray/limit/usage-vmess" 2>/dev/null || true
     sed -i "/^$user /d" "/etc/xray/limit/vless" "/etc/xray/limit/lock-vless" "/etc/xray/limit/ip-vless" "/etc/xray/limit/iplock-vless" "/etc/xray/limit/warn-vless" "/etc/xray/limit/lastunlock-vless" "/etc/xray/limit/usage-vless" 2>/dev/null || true
 
-    systemctl restart xray >/dev/null 2>&1 || true
+    if declare -F xray_sync_slowdns_remove >/dev/null 2>&1; then
+        xray_sync_slowdns_remove "$user"
+    else
+        systemctl restart xray >/dev/null 2>&1 || true
+    fi
 fi
 
 # Verify deletion before discarding identity and pending package restoration.

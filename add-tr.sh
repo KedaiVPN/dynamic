@@ -20,6 +20,13 @@ IWhite='\033[0;97m'       # White
 NC='\e[0m'
 
 . /usr/lib/xray-paths.sh
+XRAY_API_LIB="${XRAY_API_LIB:-/usr/lib/xray-api.sh}"
+if [[ ! -r "$XRAY_API_LIB" && -r "$(dirname "${BASH_SOURCE[0]}")/xray-api.sh" ]]; then
+    XRAY_API_LIB="$(dirname "${BASH_SOURCE[0]}")/xray-api.sh"
+fi
+if [[ -r "$XRAY_API_LIB" ]]; then
+    . "$XRAY_API_LIB"
+fi
 
 # // Export Color & Information
 export RED='\033[0;31m'
@@ -130,7 +137,11 @@ sed -i "/^$user /d" "$limit_file" "$lock_file" "$ip_limit_file" "$iplock_file" "
 echo "$user $uuid $exp $quota 0" >> "$limit_file"
 echo "$user $iplimit" >> "$ip_limit_file"
 
-systemctl restart xray
+if declare -F xray_sync_user_add >/dev/null 2>&1; then
+    xray_sync_user_add trojan "$user" "$uuid"
+else
+    systemctl restart xray
+fi
 cat > /home/vps/public_html/trojan-$user.txt <<-END
 ====================================================================
              P R O J E C T  O F  K E D A I  S S H

@@ -14,6 +14,14 @@ if [[ ! -r "$SLOWDNS_ACCOUNT_LOCK_LIB" ]]; then
 fi
 . "$SLOWDNS_ACCOUNT_LOCK_LIB" || exit 1
 
+XRAY_API_LIB="${XRAY_API_LIB:-/usr/lib/xray-api.sh}"
+if [[ ! -r "$XRAY_API_LIB" && -r "$(dirname "${BASH_SOURCE[0]}")/../xray-api.sh" ]]; then
+    XRAY_API_LIB="$(dirname "${BASH_SOURCE[0]}")/../xray-api.sh"
+fi
+if [[ -r "$XRAY_API_LIB" ]]; then
+    . "$XRAY_API_LIB"
+fi
+
 raw_user="$1"
 pass="$2"
 exp_days=$(echo "$3" | tr -d '\r\n')
@@ -163,7 +171,11 @@ if [ -f /etc/xray/config.json ]; then
     echo "$user $uuid $exp_date 0 0" >> "${limit_dir}/vmess" || exit 1
     echo "$user $uuid $exp_date 0 0" >> "${limit_dir}/vless" || exit 1
 
-    systemctl restart xray >/dev/null 2>&1 || true
+    if declare -F xray_sync_slowdns_add >/dev/null 2>&1; then
+        xray_sync_slowdns_add "$user" "$uuid"
+    else
+        systemctl restart xray >/dev/null 2>&1 || true
+    fi
 
     # Generate VMess NTLS Link (port 80, non-TLS)
     vmess_json="{\"v\":\"2\",\"ps\":\"SLOWDNS_VMESS_${user}\",\"add\":\"${SLOWDNS_DOMAIN}\",\"port\":\"80\",\"id\":\"${uuid}\",\"aid\":\"0\",\"net\":\"ws\",\"path\":\"${VMESS_WS_PATH}\",\"type\":\"none\",\"host\":\"${SLOWDNS_DOMAIN}\",\"tls\":\"none\"}"

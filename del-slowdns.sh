@@ -36,6 +36,14 @@ if [[ ! -r "$SLOWDNS_ACCOUNT_LOCK_CLI" ]]; then
     SLOWDNS_ACCOUNT_LOCK_CLI="$(dirname "${BASH_SOURCE[0]}")/slowdns-account-lock.py"
 fi
 
+XRAY_API_LIB="${XRAY_API_LIB:-/usr/lib/xray-api.sh}"
+if [[ ! -r "$XRAY_API_LIB" && -r "$(dirname "${BASH_SOURCE[0]}")/xray-api.sh" ]]; then
+    XRAY_API_LIB="$(dirname "${BASH_SOURCE[0]}")/xray-api.sh"
+fi
+if [[ -r "$XRAY_API_LIB" ]]; then
+    . "$XRAY_API_LIB"
+fi
+
 read -p " Username SlowDNS to Delete : " Pengguna
 
 if [[ -z "$Pengguna" ]]; then
@@ -86,7 +94,11 @@ if [ -f /etc/xray/config.json ]; then
         sed -i "/^$Pengguna vless /d" /etc/expired-users.db 2>/dev/null
         sed -i "/^$Pengguna /d" /etc/xray/limit/vmess /etc/xray/limit/lock-vmess /etc/xray/limit/ip-vmess /etc/xray/limit/iplock-vmess /etc/xray/limit/warn-vmess /etc/xray/limit/lastunlock-vmess /etc/xray/limit/usage-vmess 2>/dev/null
         sed -i "/^$Pengguna /d" /etc/xray/limit/vless /etc/xray/limit/lock-vless /etc/xray/limit/ip-vless /etc/xray/limit/iplock-vless /etc/xray/limit/warn-vless /etc/xray/limit/lastunlock-vless /etc/xray/limit/usage-vless 2>/dev/null
-        systemctl restart xray >/dev/null 2>&1 || true
+        if declare -F xray_sync_slowdns_remove >/dev/null 2>&1; then
+            xray_sync_slowdns_remove "$Pengguna"
+        else
+            systemctl restart xray >/dev/null 2>&1 || true
+        fi
         found=1
     fi
 fi

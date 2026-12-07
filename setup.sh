@@ -623,6 +623,7 @@ download_or_copy "xray-paths.sh" "/usr/lib/xray-paths.sh"
 download_or_copy "xray-account-detail.sh" "/usr/lib/xray-account-detail.sh"
 download_or_copy "account-expiry.sh" "/usr/lib/account-expiry.sh"
 download_or_copy "status-notif.sh" "/usr/lib/status-notif.sh"
+download_or_copy "xray-api.sh" "/usr/lib/xray-api.sh"
 download_or_copy "webmin.sh" "/usr/bin/wbm"
 download_or_copy "xp.sh" "/usr/bin/xp"
 download_or_copy "update.sh" "/usr/bin/update"
@@ -657,6 +658,7 @@ chmod 644 /usr/lib/xray-paths.sh
 chmod 644 /usr/lib/xray-account-detail.sh
 chmod 644 /usr/lib/account-expiry.sh
 chmod 644 /usr/lib/status-notif.sh
+chmod 644 /usr/lib/xray-api.sh
 chmod +x /usr/bin/usernew
 chmod +x /usr/bin/autoreboot
 chmod +x /usr/bin/restart

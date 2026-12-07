@@ -18,6 +18,14 @@ if [ -f "$STATUS_NOTIF_LIB" ]; then
     . "$STATUS_NOTIF_LIB"
 fi
 
+XRAY_API_LIB="${XRAY_API_LIB:-/usr/lib/xray-api.sh}"
+if [[ ! -r "$XRAY_API_LIB" && -r "$(dirname "${BASH_SOURCE[0]}")/../xray-api.sh" ]]; then
+    XRAY_API_LIB="$(dirname "${BASH_SOURCE[0]}")/../xray-api.sh"
+fi
+if [[ -r "$XRAY_API_LIB" ]]; then
+    . "$XRAY_API_LIB"
+fi
+
 if [[ -z "$protocol" || -z "$user" || -z "$add_days" || -z "$new_quota" ]]; then
   echo '{"status": "error", "message": "Missing required arguments"}'
   exit 1
@@ -81,7 +89,9 @@ sed -i "/^$user /d" "$ip_limit_file"
 echo "$user $cur_ip_limit" >> "$ip_limit_file"
 
 # Unlock user if locked (quota or multi-IP)
+was_locked=0
 if [[ -f "$lock_file" ]] && grep -q "^$user " "$lock_file"; then
+    was_locked=1
     uuid=$(grep "^$user " "$lock_file" | awk '{print $2}')
 
     # Update limit file
@@ -119,6 +129,7 @@ if [[ -f "$lock_file" ]] && grep -q "^$user " "$lock_file"; then
         send_account_status_notif "$protocol" "$user" "unlocked" "renewed" "{\"previous_lock\":\"quota\",\"new_quota_gb\":${new_quota}}"
     fi
 elif [[ -f "$iplock_file" ]] && grep -q "^$user " "$iplock_file"; then
+    was_locked=1
     uuid=$(grep "^$user " "$iplock_file" | awk '{print $2}')
     sed -i "/^$user /d" "$iplock_file" "$lastunlock_file" "${limit_dir}/warn-${protocol}" 2>/dev/null || true
     echo "$(date '+%Y-%m-%d %H:%M:%S') $protocol $user unlocked (renewed)" >> /root/log-xray-iplock.txt
@@ -168,7 +179,11 @@ fi
 /usr/local/bin/xray api stats --server=127.0.0.1:10085 --name "user>>>${user}>>>traffic>>>downlink" --reset > /dev/null 2>&1
 sed -i "/^${user} /d" "/etc/xray/limit/usage-$protocol" >/dev/null 2>&1
 
-systemctl restart xray >/dev/null 2>&1
+if declare -F xray_sync_renew >/dev/null 2>&1; then
+    xray_sync_renew "$protocol" "$user" "${uuid:-}" "$was_locked"
+else
+    systemctl restart xray >/dev/null 2>&1
+fi
 
 cat <<EOF
 {

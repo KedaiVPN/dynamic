@@ -33,6 +33,14 @@ STATUS_NOTIF_LIB="${STATUS_NOTIF_LIB:-/usr/lib/status-notif.sh}"
 if [ -f "$STATUS_NOTIF_LIB" ]; then
     . "$STATUS_NOTIF_LIB"
 fi
+
+XRAY_API_LIB="${XRAY_API_LIB:-/usr/lib/xray-api.sh}"
+if [[ ! -r "$XRAY_API_LIB" && -r "$(dirname "${BASH_SOURCE[0]}")/xray-api.sh" ]]; then
+    XRAY_API_LIB="$(dirname "${BASH_SOURCE[0]}")/xray-api.sh"
+fi
+if [[ -r "$XRAY_API_LIB" ]]; then
+    . "$XRAY_API_LIB"
+fi
 green() { echo -e "\\033[32;1m${*}\\033[0m"; }
 red() { echo -e "\\033[31;1m${*}\\033[0m"; }
 
@@ -217,7 +225,9 @@ NUMBER_OF_CLIENTS=$(grep -c -E "^#vmsg " "/etc/xray/config.json")
     echo "$user $cur_ip_limit" >> "$ip_limit_file"
 
     # Check if user is locked (bandwidth or multi-login IP)
+    was_locked=0
     if grep -q "^$user " "$lock_file"; then
+        was_locked=1
         uuid=$(grep "^$user " "$lock_file" | awk '{print $2}')
         # Update limit file with new quota and 0 usage (and copy the locked user back to limit file)
         sed -i "/^$user /d" "$limit_file"
@@ -239,6 +249,7 @@ NUMBER_OF_CLIENTS=$(grep -c -E "^#vmsg " "/etc/xray/config.json")
             send_account_status_notif "vmess" "$user" "unlocked" "renewed" "{\"previous_lock\":\"quota\",\"new_quota_gb\":${quota}}"
         fi
     elif grep -q "^$user " "$iplock_file"; then
+        was_locked=1
         uuid=$(grep "^$user " "$iplock_file" | awk '{print $2}')
         sed -i "/^$user /d" "$iplock_file" "$lastunlock_file" "${limit_dir}/warn-vmess" 2>/dev/null || true
         echo "$(date '+%Y-%m-%d %H:%M:%S') vmess $user unlocked (renewed)" >> /root/log-xray-iplock.txt
@@ -264,7 +275,11 @@ NUMBER_OF_CLIENTS=$(grep -c -E "^#vmsg " "/etc/xray/config.json")
     /usr/local/bin/xray api stats --server=127.0.0.1:10085 --name "user>>>${user}>>>traffic>>>downlink" --reset > /dev/null 2>&1
     sed -i "/^${user} /d" "/etc/xray/limit/usage-vmess" >/dev/null 2>&1
 
-    systemctl restart xray > /dev/null 2>&1
+    if declare -F xray_sync_renew >/dev/null 2>&1; then
+        xray_sync_renew vmess "$user" "${uuid:-}" "$was_locked"
+    else
+        systemctl restart xray > /dev/null 2>&1
+    fi
     clear && printf '\033[3J'
     _xray_ui_box_header "VMESS ACCOUNT RENEWED"
     echo ""
@@ -334,7 +349,11 @@ touch "$limit_file" "$lock_file" "$iplock_file" "$ip_limit_file" "$lastunlock_fi
 sed -i "/^$user /d" "/etc/xray/limit/warn-vmess" 2>/dev/null || true
 sed -i "/^$user /d" "$limit_file" "$lock_file" "$iplock_file" "$ip_limit_file" "$lastunlock_file" "$usage_file"
 sed -i "/^$user vmess /d" /etc/expired-users.db 2>/dev/null
-systemctl restart xray.service >/dev/null 2>&1 || true
+if declare -F xray_sync_user_remove >/dev/null 2>&1; then
+    xray_sync_user_remove vmess "$user"
+else
+    systemctl restart xray.service >/dev/null 2>&1 || true
+fi
 clear && printf '\033[3J'
 _xray_ui_box_header "VMESS ACCOUNT DELETED"
 echo -e " ${BIYellow}Username  : ${BIWhite}$user${NC}"
@@ -417,7 +436,11 @@ if [[ "$kind" == "ip" ]]; then
 },{"id": "'""$uuid""'","alterId": '"0"',"email": "'""$user""'"' /etc/xray/config.json
   sed -i '/#vmessgrpc$/a\#vmsg '"$user $exp"'\
 },{"id": "'""$uuid""'","alterId": '"0"',"email": "'""$user""'"' /etc/xray/config.json
-  systemctl restart xray >/dev/null 2>&1
+  if declare -F xray_sync_user_add >/dev/null 2>&1; then
+    xray_sync_user_add vmess "$user" "$uuid"
+  else
+    systemctl restart xray >/dev/null 2>&1
+  fi
   clear && printf '\033[3J'
   _xray_ui_box_header "VMESS ACCOUNT UNLOCKED"
   echo -e " ${BIYellow}Username  : ${BIWhite}$user${NC}"
@@ -459,7 +482,11 @@ sed -i '/#vmesskuota$/a\### '"$user $exp"'\
 },{"id": "'""$uuid""'","alterId": '"0"',"email": "'""$user""'"' /etc/xray/config.json
 sed -i '/#vmessgrpc$/a\#vmsg '"$user $exp"'\
 },{"id": "'""$uuid""'","alterId": '"0"',"email": "'""$user""'"' /etc/xray/config.json
-systemctl restart xray >/dev/null 2>&1
+if declare -F xray_sync_user_add >/dev/null 2>&1; then
+  xray_sync_user_add vmess "$user" "$uuid"
+else
+  systemctl restart xray >/dev/null 2>&1
+fi
 clear && printf '\033[3J'
 _xray_ui_box_header "VMESS ACCOUNT UNLOCKED"
 echo -e " ${BIYellow}Username  : ${BIWhite}$user${NC}"
@@ -584,8 +611,12 @@ EOF`
     vmesslink2="vmess://$(echo $ask | base64 -w 0)"
     vmesslink5="vmess://$(echo $grpc | base64 -w 0)"
 
-    # Restart Xray
-    systemctl restart xray > /dev/null 2>&1
+    # Sync Xray runtime
+    if declare -F xray_sync_user_add >/dev/null 2>&1; then
+        xray_sync_user_add vmess "$user" "$uuid"
+    else
+        systemctl restart xray > /dev/null 2>&1
+    fi
 
     # Display
     clear && printf '\033[3J'

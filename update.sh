@@ -280,6 +280,7 @@ update_library_script "slowdns-config.sh" "/usr/lib/slowdns-config.sh" || true
 update_library_script "xray-paths.sh" "/usr/lib/xray-paths.sh" || true
 update_library_script "xray-account-detail.sh" "/usr/lib/xray-account-detail.sh" || true
 update_library_script "status-notif.sh" "/usr/lib/status-notif.sh" || true
+update_library_script "xray-api.sh" "/usr/lib/xray-api.sh" || true
 # # wget -q -O /usr/bin/xray-limit "${REPO}/xray-limit.sh" && chmod +x /usr/bin/xray-limit
 # wget -q -O /home/.ver "${REPO}/test/versions"
 # # wget -q -O /usr/bin/tendang "${REPO}/tendang.sh" && chmod +x /usr/bin/tendang

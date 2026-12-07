@@ -20,6 +20,13 @@ IWhite='\033[0;97m'       # White
 NC='\e[0m'
 
 . /usr/lib/xray-paths.sh
+XRAY_API_LIB="${XRAY_API_LIB:-/usr/lib/xray-api.sh}"
+if [[ ! -r "$XRAY_API_LIB" && -r "$(dirname "${BASH_SOURCE[0]}")/xray-api.sh" ]]; then
+    XRAY_API_LIB="$(dirname "${BASH_SOURCE[0]}")/xray-api.sh"
+fi
+if [[ -r "$XRAY_API_LIB" ]]; then
+    . "$XRAY_API_LIB"
+fi
 
 # // Export Color & Information
 export RED='\033[0;31m'
@@ -277,7 +284,11 @@ _______________________________________________________
 Expired On : $exp
 
 END
-systemctl restart xray > /dev/null 2>&1
+if declare -F xray_sync_user_add >/dev/null 2>&1; then
+    xray_sync_user_add vmess "$user" "$uuid"
+else
+    systemctl restart xray > /dev/null 2>&1
+fi
 service cron restart > /dev/null 2>&1
 clear && printf '\033[3J'
 echo -e "${BIRed} ╔══════════════════════════════════════════════════════════╗${NC}" | tee -a /etc/log-create-user.log

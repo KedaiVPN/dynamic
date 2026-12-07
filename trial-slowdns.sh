@@ -39,6 +39,14 @@ if [[ ! -r "$SLOWDNS_ACCOUNT_LOCK_LIB" ]]; then
 fi
 . "$SLOWDNS_ACCOUNT_LOCK_LIB" || exit 1
 
+XRAY_API_LIB="${XRAY_API_LIB:-/usr/lib/xray-api.sh}"
+if [[ ! -r "$XRAY_API_LIB" && -r "$(dirname "${BASH_SOURCE[0]}")/xray-api.sh" ]]; then
+    XRAY_API_LIB="$(dirname "${BASH_SOURCE[0]}")/xray-api.sh"
+fi
+if [[ -r "$XRAY_API_LIB" ]]; then
+    . "$XRAY_API_LIB"
+fi
+
 # Load SlowDNS Config
 if [[ -r /usr/lib/slowdns-config.sh ]]; then
     # shellcheck disable=SC1091
@@ -147,7 +155,11 @@ if [ -f /etc/xray/config.json ]; then
     echo "$user $uuid $sys_exp_date 0 0" >> "${limit_dir}/vmess" || exit 1
     echo "$user $uuid $sys_exp_date 0 0" >> "${limit_dir}/vless" || exit 1
 
-    systemctl restart xray >/dev/null 2>&1 || true
+    if declare -F xray_sync_slowdns_add >/dev/null 2>&1; then
+        xray_sync_slowdns_add "$user" "$uuid"
+    else
+        systemctl restart xray >/dev/null 2>&1 || true
+    fi
 fi
 
 if ! slowdns_register_package "$user" "$uuid" "$exp_timestamp" >/dev/null; then

@@ -22,6 +22,15 @@ if [[ -f "$STATUS_NOTIF_LIB" ]]; then
   . "$STATUS_NOTIF_LIB"
 fi
 
+XRAY_API_LIB="${XRAY_API_LIB:-/usr/lib/xray-api.sh}"
+if [[ ! -r "$XRAY_API_LIB" && -r "$(dirname "${BASH_SOURCE[0]}")/xray-api.sh" ]]; then
+  XRAY_API_LIB="$(dirname "${BASH_SOURCE[0]}")/xray-api.sh"
+fi
+if [[ -r "$XRAY_API_LIB" ]]; then
+  . "$XRAY_API_LIB"
+fi
+export XRAY_BINARY="${XRAY_BINARY:-$xray_bin}"
+
 mkdir -p "$limit_dir"
 touch "$limit_dir/vmess" "$limit_dir/vless" "$limit_dir/trojan"
 touch "$limit_dir/lock-vmess" "$limit_dir/lock-vless" "$limit_dir/lock-trojan"
@@ -110,7 +119,11 @@ lock_user() {
   if declare -F send_account_status_notif >/dev/null 2>&1; then
     send_account_status_notif "$proto" "$user" "locked" "quota" "{\"limit_gb\":${limit_gb},\"used_bytes\":${used_bytes:-0}}"
   fi
-  systemctl restart xray >/dev/null 2>&1
+  if declare -F xray_sync_user_remove >/dev/null 2>&1; then
+    xray_sync_user_remove "$proto" "$user"
+  else
+    systemctl restart xray >/dev/null 2>&1
+  fi
 }
 
 process_limits() {

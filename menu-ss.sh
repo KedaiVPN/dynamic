@@ -31,6 +31,14 @@ export CYAN='\033[0;36m'
 export LIGHT='\033[0;37m'
 export NC='\033[0m'
 
+XRAY_API_LIB="${XRAY_API_LIB:-/usr/lib/xray-api.sh}"
+if [[ ! -r "$XRAY_API_LIB" && -r "$(dirname "${BASH_SOURCE[0]}")/xray-api.sh" ]]; then
+    XRAY_API_LIB="$(dirname "${BASH_SOURCE[0]}")/xray-api.sh"
+fi
+if [[ -r "$XRAY_API_LIB" ]]; then
+    . "$XRAY_API_LIB"
+fi
+
 # // Export Banner Status Information
 export EROR="[${RED} EROR ${NC}]"
 export INFO="[${YELLOW} INFO ${NC}]"
@@ -168,7 +176,11 @@ NUMBER_OF_CLIENTS=$(grep -c -E "^### " "/etc/xray/config.json")
     exp3=$(($exp2 + $masaaktif))
     exp4=`date -d "$exp3 days" +"%Y-%m-%d"`
     sed -i "/### $user/c\### $user $exp4" /etc/xray/config.json
-    systemctl restart xray > /dev/null 2>&1
+    if declare -F xray_sync_renew >/dev/null 2>&1; then
+        xray_sync_renew ssws "$user" "" "0"
+    else
+        systemctl restart xray > /dev/null 2>&1
+    fi
     clear && printf '\033[3J'
     _ss_ui_box_header "SHADOWSOCKS RENEWED"
     echo ""
@@ -211,7 +223,11 @@ sed -i "/^#sswg $user $exp/,/^},{/d" /etc/xray/config.json
 sed -i "/^#ssw $user $exp/,/^},{/d" /etc/xray/config.json
 rm -f /etc/xray/vmess-$user-tls.json /etc/xray/vmess-$user-nontls.json
 sed -i "/^$user ssws /d" /etc/expired-users.db 2>/dev/null
-systemctl restart xray.service
+if declare -F xray_sync_user_remove >/dev/null 2>&1; then
+    xray_sync_user_remove ssws "$user"
+else
+    systemctl restart xray.service
+fi
 clear && printf '\033[3J'
 _ss_ui_box_header "SHADOWSOCKS DELETED"
 echo ""

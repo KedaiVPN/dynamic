@@ -75,11 +75,14 @@ if ! command -v npm &> /dev/null; then
     apt_with_retry install -y npm
 fi
 
-# Shared expiry helper is mandatory for create/renew/status modules.
+# Shared expiry and Xray API helpers are used by create/renew/delete/trial modules.
 mkdir -p /usr/lib
 download_with_retry "${REPO}/account-expiry.sh?v=$(date +%s)" "/usr/lib/account-expiry.sh"
 bash -n /usr/lib/account-expiry.sh
 chmod 644 /usr/lib/account-expiry.sh
+if download_with_retry "${REPO}/xray-api.sh?v=$(date +%s)" "/usr/lib/xray-api.sh" && bash -n /usr/lib/xray-api.sh; then
+    chmod 644 /usr/lib/xray-api.sh
+fi
 
 # 2. Download Bash Wrapper Scripts
 echo "Downloading API Modules..."

@@ -30,6 +30,15 @@ XRAY_CONFIG="${XRAY_CONFIG:-$XRAY_DIR/config.json}"
 XRAY_LIMIT_DIR="${XRAY_LIMIT_DIR:-$XRAY_DIR/limit}"
 SSH_LIMIT_FILE="${SSH_LIMIT_FILE:-/etc/ssh/limit-user.conf}"
 
+XRAY_API_LIB="${XRAY_API_LIB:-/usr/lib/xray-api.sh}"
+if [[ ! -r "$XRAY_API_LIB" && -r "$(dirname "${BASH_SOURCE[0]}")/xray-api.sh" ]]; then
+    XRAY_API_LIB="$(dirname "${BASH_SOURCE[0]}")/xray-api.sh"
+fi
+if [[ -r "$XRAY_API_LIB" ]]; then
+    . "$XRAY_API_LIB"
+fi
+export XRAY_CONFIG
+
 if [ ! -f "$EXP_DB" ]; then
     echo "Database expired users not found!"
     exit 1
@@ -173,9 +182,13 @@ while read -r line; do
         # Use sed -i for safer deletion of the specific line
         sed -i "/^$user $type /d" "$EXP_DB"
 
-        # Restart Xray service if needed
+        # Sync Xray runtime via API if needed (fallback restart if HandlerService unavailable)
         if [[ "$type" != "ssh" ]]; then
-             systemctl restart xray
+            if declare -F xray_sync_user_remove >/dev/null 2>&1; then
+                xray_sync_user_remove "$type" "$user"
+            else
+                systemctl restart xray
+            fi
         fi
     fi
 done < "$tmp_file"
@@ -234,7 +247,13 @@ for orphan_proto in vmess vless trojan; do
         if ! grep -q "^${o_user} ${orphan_proto} " "$TRASH_DB"; then
             echo "$o_user $orphan_proto $now_timestamp $o_uuid" >> "$TRASH_DB"
         fi
-        orphan_restart=1
+        if declare -F xray_api_remove_user >/dev/null 2>&1; then
+            if ! xray_api_remove_user "$orphan_proto" "$o_user"; then
+                orphan_restart=1
+            fi
+        else
+            orphan_restart=1
+        fi
     done < <(
         awk -v m1="$m_ws" -v m2="$m_grpc" \
             -v f_lim="$XRAY_LIMIT_DIR/$orphan_proto" \

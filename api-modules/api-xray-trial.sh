@@ -5,6 +5,14 @@
 
 . /usr/lib/xray-paths.sh
 
+XRAY_API_LIB="${XRAY_API_LIB:-/usr/lib/xray-api.sh}"
+if [[ ! -r "$XRAY_API_LIB" && -r "$(dirname "${BASH_SOURCE[0]}")/../xray-api.sh" ]]; then
+    XRAY_API_LIB="$(dirname "${BASH_SOURCE[0]}")/../xray-api.sh"
+fi
+if [[ -r "$XRAY_API_LIB" ]]; then
+    . "$XRAY_API_LIB"
+fi
+
 protocol="$1"
 duration_min=30
 
@@ -103,7 +111,11 @@ case $protocol in
     ;;
 esac
 
-systemctl restart xray >/dev/null 2>&1
+if declare -F xray_sync_user_add >/dev/null 2>&1; then
+    xray_sync_user_add "$protocol" "$user" "$uuid"
+else
+    systemctl restart xray >/dev/null 2>&1
+fi
 
 cat <<EOF
 {

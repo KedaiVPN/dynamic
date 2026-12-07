@@ -20,6 +20,13 @@ IWhite='\033[0;97m'       # White
 NC='\e[0m'
 
 . /usr/lib/xray-paths.sh
+XRAY_API_LIB="${XRAY_API_LIB:-/usr/lib/xray-api.sh}"
+if [[ ! -r "$XRAY_API_LIB" && -r "$(dirname "${BASH_SOURCE[0]}")/xray-api.sh" ]]; then
+    XRAY_API_LIB="$(dirname "${BASH_SOURCE[0]}")/xray-api.sh"
+fi
+if [[ -r "$XRAY_API_LIB" ]]; then
+    . "$XRAY_API_LIB"
+fi
 
 # // Export Color & Information
 export RED='\033[0;31m'
@@ -157,7 +164,11 @@ END
 vlesslink1="vless://${uuid}@${domain}:443?type=ws&encryption=none&security=tls&host=${domain}&path=${VLESS_WS_PATH}&allowInsecure=1&sni=${domain}#XRAY_VLESS_TLS_${user}"
 vlesslink2="vless://${uuid}@${domain}:80?type=ws&encryption=none&security=none&host=${domain}&path=${VLESS_WS_PATH}#XRAY_VLESS_NTLS_${user}"
 vlesslink3="vless://${uuid}@${domain}:$tls?mode=gun&security=tls&encryption=none&type=grpc&serviceName=vless-grpc&path=vless-grpc&sni=${domain}#VLESS_GRPC_${user}"
-systemctl restart xray
+if declare -F xray_sync_user_add >/dev/null 2>&1; then
+    xray_sync_user_add vless "$user" "$uuid"
+else
+    systemctl restart xray
+fi
 clear && printf '\033[3J'
 echo -e "${BIRed} ╔══════════════════════════════════════════════════════════╗${NC}" | tee -a /etc/log-create-user.log
 echo -e "${BIRed} ║                    ${BIWhite}${UWhite}> XRAY VLESS ACCOUNT <${NC}                 ${BIRed}║${NC}" | tee -a /etc/log-create-user.log
