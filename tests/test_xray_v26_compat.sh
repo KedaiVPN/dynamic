@@ -36,6 +36,19 @@ for ib in proxy_inbounds:
     assert xff == ["X-Forwarded-For"], f"Missing trustedXForwardedFor on inbound port {ib.get('port')}: {xff}"
 
 assert parsed["policy"]["levels"]["0"]["statsUserOnline"] is True
+assert "HandlerService" in parsed["api"]["services"]
+assert "StatsService" in parsed["api"]["services"]
+tags = {ib.get("port"): ib.get("tag") for ib in proxy_inbounds}
+assert tags == {
+    10001: "vless-ws",
+    10002: "vmess-ws",
+    10003: "trojan-ws",
+    10004: "ss-ws",
+    10005: "vless-grpc",
+    10006: "vmess-grpc",
+    10007: "trojan-grpc",
+    10008: "ss-grpc",
+}, f"Unexpected inbound tags: {tags}"
 PY
 
 # 2. Simulate legacy v24 config.json (with active user # markers and without statsUserOnline / trustedXForwardedFor)
@@ -119,6 +132,12 @@ cat > "$TMP/legacy_config.json" <<'EOF'
       }
     }
   ],
+  "api": {
+    "services": [
+      "StatsService"
+    ],
+    "tag": "api"
+  },
   "policy": {
     "levels": {
       "0": {
@@ -172,9 +191,13 @@ cleaned = re.sub(r"^\s*#.*$", "", txt, flags=re.M)
 parsed = json.loads(cleaned)
 
 assert parsed["policy"]["levels"]["0"]["statsUserOnline"] is True
+assert "HandlerService" in parsed["api"]["services"]
+assert "StatsService" in parsed["api"]["services"]
+expected_tags = {10001: "vless-ws", 10002: "vmess-ws", 10007: "trojan-grpc"}
 for ib in parsed["inbounds"]:
     if ib.get("protocol") == "dokodemo-door":
         continue
+    assert ib.get("tag") == expected_tags[ib["port"]], f"Bad migrated tag on {ib['port']}: {ib.get('tag')}"
     sock = ib["streamSettings"]["sockopt"]
     assert sock["trustedXForwardedFor"] == ["X-Forwarded-For"]
 assert parsed["inbounds"][2]["streamSettings"]["sockopt"]["tcpFastOpen"] is True

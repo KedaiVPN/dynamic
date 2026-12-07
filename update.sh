@@ -1111,6 +1111,154 @@ def inject_trusted_xff(cfg_txt):
 
 txt = inject_trusted_xff(txt)
 
+def ensure_handler_service(cfg_txt):
+    api_m = re.search(r'"api"\s*:\s*\{', cfg_txt)
+    if not api_m:
+        return cfg_txt
+    open_idx = api_m.end() - 1
+    close_idx = find_matching_brace(cfg_txt, open_idx)
+    if close_idx == -1:
+        return cfg_txt
+    block = cfg_txt[open_idx:close_idx + 1]
+    if '"HandlerService"' in block:
+        return cfg_txt
+    svc_m = re.search(r'"services"\s*:\s*\[', block)
+    if not svc_m:
+        return cfg_txt
+    ins_at = open_idx + svc_m.end()
+    line_start = cfg_txt.rfind('\n', 0, open_idx + svc_m.start()) + 1
+    indent = re.match(r'[ \t]*', cfg_txt[line_start:open_idx + svc_m.start()]).group(0)
+    # Check if services array already has entries
+    arr_end = cfg_txt.find(']', ins_at, close_idx)
+    has_items = arr_end != -1 and bool(cfg_txt[ins_at:arr_end].strip())
+    ins = f'\n{indent}  "HandlerService",' if has_items else f'\n{indent}  "HandlerService"\n{indent}'
+    return cfg_txt[:ins_at] + ins + cfg_txt[ins_at:]
+
+def find_matching_bracket(s, open_idx):
+    depth = 0
+    in_str = False
+    esc = False
+    in_comment = False
+    pos = open_idx
+    n = len(s)
+    while pos < n:
+        ch = s[pos]
+        if in_comment:
+            if ch == '\n':
+                in_comment = False
+        elif in_str:
+            if esc:
+                esc = False
+            elif ch == '\\':
+                esc = True
+            elif ch == '"':
+                in_str = False
+        else:
+            if ch == '#':
+                in_comment = True
+            elif ch == '"':
+                in_str = True
+            elif ch == '[':
+                depth += 1
+            elif ch == ']':
+                depth -= 1
+                if depth == 0:
+                    return pos
+        pos += 1
+    return -1
+
+def ensure_inbound_tags(cfg_txt):
+    inb_m = re.search(r'"inbounds"\s*:\s*\[', cfg_txt)
+    if not inb_m:
+        return cfg_txt
+    arr_open = inb_m.end() - 1
+    arr_close = find_matching_bracket(cfg_txt, arr_open)
+    if arr_close == -1:
+        return cfg_txt
+
+    PORT_TAG = {
+        "10001": "vless-ws",
+        "10002": "vmess-ws",
+        "10003": "trojan-ws",
+        "10004": "ss-ws",
+        "10005": "vless-grpc",
+        "10006": "vmess-grpc",
+        "10007": "trojan-grpc",
+        "10008": "ss-grpc",
+    }
+
+    out = [cfg_txt[:arr_open + 1]]
+    pos = arr_open + 1
+    in_comment = False
+    in_str = False
+    esc = False
+    while pos < arr_close:
+        ch = cfg_txt[pos]
+        if in_comment:
+            out.append(ch)
+            if ch == '\n':
+                in_comment = False
+            pos += 1
+            continue
+        if in_str:
+            out.append(ch)
+            if esc:
+                esc = False
+            elif ch == '\\':
+                esc = True
+            elif ch == '"':
+                in_str = False
+            pos += 1
+            continue
+        if ch == '#':
+            in_comment = True
+            out.append(ch)
+            pos += 1
+            continue
+        if ch == '"':
+            in_str = True
+            out.append(ch)
+            pos += 1
+            continue
+        if ch == '{':
+            obj_close = find_matching_brace(cfg_txt, pos)
+            if obj_close == -1 or obj_close > arr_close:
+                out.append(cfg_txt[pos:arr_close])
+                pos = arr_close
+                break
+            block = cfg_txt[pos:obj_close + 1]
+            # Check if top-level "tag" already exists in this inbound object
+            if not re.search(r'"tag"\s*:\s*"[^"]+"', block):
+                port_m = re.search(r'"port"\s*:\s*(\d+)', block)
+                proto_m = re.search(r'"protocol"\s*:\s*"([^"]+)"', block)
+                net_m = re.search(r'"network"\s*:\s*"([^"]+)"', block)
+                tag = None
+                if port_m and port_m.group(1) in PORT_TAG:
+                    tag = PORT_TAG[port_m.group(1)]
+                elif proto_m and proto_m.group(1) in ("vless", "vmess", "trojan", "shadowsocks"):
+                    p_short = "ss" if proto_m.group(1) == "shadowsocks" else proto_m.group(1)
+                    n_short = net_m.group(1) if net_m else "in"
+                    tag = f"{p_short}-{n_short}"
+                if tag and proto_m:
+                    insert_at = proto_m.end()
+                    # Advance past trailing comma on protocol line if present
+                    tail_m = re.match(r'[ \t]*,', block[insert_at:])
+                    if tail_m:
+                        insert_at += tail_m.end()
+                        line_start = block.rfind('\n', 0, proto_m.start()) + 1
+                        indent = re.match(r'[ \t]*', block[line_start:proto_m.start()]).group(0)
+                        block = block[:insert_at] + f'\n{indent}"tag": "{tag}",' + block[insert_at:]
+            out.append(block)
+            pos = obj_close + 1
+            continue
+        out.append(ch)
+        pos += 1
+    out.append(cfg_txt[arr_close:])
+    return ''.join(out)
+
+txt = ensure_handler_service(txt)
+txt = ensure_inbound_tags(txt)
+
 if txt != orig:
     with open(path, 'w') as f:
         f.write(txt)

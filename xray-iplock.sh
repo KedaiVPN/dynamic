@@ -33,7 +33,9 @@ XRAY_IPLOCK_SS_ENABLE="${XRAY_IPLOCK_SS_ENABLE:-auto}"
 XRAY_IPLOCK_SS_PORTS="${XRAY_IPLOCK_SS_PORTS:-80,443,8080,8880,2080,2082}"
 XRAY_IPLOCK_MIN_SOCKET_BYTES="${XRAY_IPLOCK_MIN_SOCKET_BYTES:-128}"
 XRAY_IPLOCK_STALE_IDLE_MS="${XRAY_IPLOCK_STALE_IDLE_MS:-25000}"
-XRAY_IPLOCK_HANDOVER_WINDOW_SEC="${XRAY_IPLOCK_HANDOVER_WINDOW_SEC:-300}"
+XRAY_IPLOCK_HANDOVER_WINDOW_SEC="${XRAY_IPLOCK_HANDOVER_WINDOW_SEC:-600}"
+XRAY_IPLOCK_SILENT_ZOMBIE_SEC="${XRAY_IPLOCK_SILENT_ZOMBIE_SEC:-180}"
+XRAY_IPLOCK_API_HOT_RELOAD="${XRAY_IPLOCK_API_HOT_RELOAD:-auto}"
 XRAY_SKIP_RESTART="${XRAY_SKIP_RESTART:-0}"
 XRAY_NOW_EPOCH="${XRAY_NOW_EPOCH:-}"
 
@@ -168,6 +170,101 @@ inject_user_config() {
     esac
 }
 
+xray_api_tags_for_proto() {
+    local proto="$1"
+    python3 - "$XRAY_CONFIG" "$proto" <<'PY' 2>/dev/null || true
+import json, re, sys
+cfg_path, proto = sys.argv[1], sys.argv[2]
+with open(cfg_path, "r", errors="replace") as f:
+    raw = f.read()
+cleaned = re.sub(r"^\s*#.*$", "", raw, flags=re.M)
+data = json.loads(cleaned)
+services = (data.get("api") or {}).get("services") or []
+if "HandlerService" not in services:
+    sys.exit(0)
+tags = []
+for ib in data.get("inbounds") or []:
+    if isinstance(ib, dict) and ib.get("protocol") == proto and ib.get("tag"):
+        tags.append(str(ib["tag"]))
+for t in tags:
+    print(t)
+PY
+}
+
+xray_api_hot_reload_enabled() {
+    [[ "$XRAY_IPLOCK_API_HOT_RELOAD" == "0" ]] && return 1
+    if [[ "$XRAY_IPLOCK_API_HOT_RELOAD" == "auto" && "$XRAY_SKIP_RESTART" == "1" ]]; then
+        return 1
+    fi
+    [[ "$XRAY_DISABLE_ONLINE_API" == "1" ]] && return 1
+    [[ -x "$XRAY_BINARY" ]] || return 1
+    return 0
+}
+
+xray_api_remove_user() {
+    local proto="$1" user="$2"
+    xray_api_hot_reload_enabled || return 1
+    local tags_raw tag out rc ok_count=0
+    tags_raw=$(xray_api_tags_for_proto "$proto")
+    [[ -n "$tags_raw" ]] || return 1
+    while IFS= read -r tag; do
+        [[ -n "$tag" ]] || continue
+        rc=0
+        out=$("$XRAY_BINARY" api rmu --server="$XRAY_API_SERVER" -tag="$tag" "$user" 2>&1) || rc=$?
+        if (( rc == 0 )); then
+            ok_count=$((ok_count + 1))
+        elif grep -qi "not found" <<< "$out"; then
+            continue
+        else
+            return 1
+        fi
+    done <<< "$tags_raw"
+    (( ok_count > 0 ))
+}
+
+xray_api_add_user() {
+    local proto="$1" user="$2" uuid="$3"
+    xray_api_hot_reload_enabled || return 1
+    local tags_raw tmp_json out rc
+    tags_raw=$(xray_api_tags_for_proto "$proto")
+    [[ -n "$tags_raw" ]] || return 1
+    tmp_json=$(mktemp --suffix=.json "${XRAY_LIMIT_DIR}/adu-${proto}.XXXXXX" 2>/dev/null || mktemp "${XRAY_LIMIT_DIR}/adu-${proto}.XXXXXX.json")
+    if ! python3 - "$proto" "$user" "$uuid" "$tmp_json" "$tags_raw" <<'PY' 2>/dev/null
+import json, sys
+proto, user, uuid_val, out_path, tags_raw = sys.argv[1:6]
+tags = [line.strip() for line in tags_raw.splitlines() if line.strip()]
+if not tags:
+    sys.exit(1)
+if proto == "vmess":
+    client = {"id": uuid_val, "alterId": 0, "email": user}
+elif proto == "vless":
+    client = {"id": uuid_val, "email": user}
+elif proto == "trojan":
+    client = {"password": uuid_val, "email": user}
+else:
+    sys.exit(1)
+payload = {
+    "inbounds": [
+        {"tag": t, "protocol": proto, "settings": {"clients": [client]}}
+        for t in tags
+    ]
+}
+with open(out_path, "w") as f:
+    json.dump(payload, f)
+PY
+    then
+        rm -f "$tmp_json"
+        return 1
+    fi
+    rc=0
+    out=$("$XRAY_BINARY" api adu --server="$XRAY_API_SERVER" "$tmp_json" 2>&1) || rc=$?
+    rm -f "$tmp_json"
+    if (( rc == 0 )) || grep -qi "already exists" <<< "$out"; then
+        return 0
+    fi
+    return 1
+}
+
 NEED_RESTART=0
 NOW_FMT=$(format_ts "$NOW_EPOCH")
 JUST_UNLOCKED_CSV=""
@@ -212,7 +309,9 @@ for proto in vmess vless trojan; do
             if declare -F send_account_status_notif >/dev/null 2>&1; then
                 send_account_status_notif "$proto" "$user" "unlocked" "autolock_expired" "{}"
             fi
-            NEED_RESTART=1
+            if ! xray_api_add_user "$proto" "$user" "$uuid"; then
+                NEED_RESTART=1
+            fi
         else
             echo "$user $uuid $exp $unlock_epoch" >> "$tmp_iplock"
         fi
@@ -277,7 +376,8 @@ ACTIONS=$(python3 - \
     "$XRAY_IPLOCK_SS_PORTS" \
     "$XRAY_IPLOCK_MIN_SOCKET_BYTES" \
     "$XRAY_IPLOCK_STALE_IDLE_MS" \
-    "$XRAY_IPLOCK_HANDOVER_WINDOW_SEC" <<'PY'
+    "$XRAY_IPLOCK_HANDOVER_WINDOW_SEC" \
+    "$XRAY_IPLOCK_SILENT_ZOMBIE_SEC" <<'PY'
 import datetime
 from concurrent.futures import ThreadPoolExecutor
 import ipaddress
@@ -312,7 +412,8 @@ import time
     min_sock_bytes_s,
     stale_idle_ms_s,
     handover_win_s,
-) = sys.argv[1:23]
+    silent_zombie_s,
+) = sys.argv[1:24]
 
 window = int(win_s) if win_s.isdigit() and int(win_s) > 0 else 120
 sample_window = int(sample_win_s) if sample_win_s.isdigit() and int(sample_win_s) > 0 else 75
@@ -324,11 +425,59 @@ min_persistent_samples = int(min_pers_s) if min_pers_s.isdigit() and int(min_per
 confirm_interval = int(confirm_interval_s) if confirm_interval_s.isdigit() and 0 <= int(confirm_interval_s) <= 30 else 15
 min_socket_bytes = int(min_sock_bytes_s) if min_sock_bytes_s.isdigit() and int(min_sock_bytes_s) >= 1 else 128
 stale_idle_ms = int(stale_idle_ms_s) if stale_idle_ms_s.isdigit() and int(stale_idle_ms_s) >= 1000 else 25000
-handover_window = int(handover_win_s) if handover_win_s.isdigit() and int(handover_win_s) >= 60 else 300
+handover_window = int(handover_win_s) if handover_win_s.isdigit() and int(handover_win_s) >= 60 else 600
+silent_zombie_sec = int(silent_zombie_s) if silent_zombie_s.isdigit() and int(silent_zombie_s) >= 60 else 180
 ss_ports = {p.strip() for p in ss_ports_s.split(",") if p.strip().isdigit()} or {"80", "443"}
 api_clock_start = time.monotonic()
 disable_online_api = disable_api_s == "1"
 global_cutoff = now_ts - window
+
+CGNAT_CARRIER_POOLS = (
+    ("xl_id", tuple(ipaddress.ip_network(c) for c in (
+        "140.213.0.0/16",
+        "112.215.0.0/16",
+        "203.78.112.0/20",
+        "114.79.0.0/16",
+        "120.188.0.0/16",
+    ))),
+    ("telkomsel_id", tuple(ipaddress.ip_network(c) for c in (
+        "182.0.0.0/14",
+        "114.120.0.0/13",
+    ))),
+    ("indosat_id", tuple(ipaddress.ip_network(c) for c in (
+        "114.4.0.0/14",
+        "114.8.0.0/13",
+    ))),
+    ("smartfren_id", tuple(ipaddress.ip_network(c) for c in (
+        "103.105.0.0/16",
+        "118.99.64.0/18",
+    ))),
+)
+
+COMMON_DEST_SUBSTRINGS = (
+    "googleapis.com", "google.com", "gstatic.com", "gvt2.com", "googlevideo.com",
+    "googlesyndication.com", "doubleclick.net", "googleadservices.com", "googletagmanager.com",
+    "youtube.com", "ytimg.com", "app-measurement.com", "dns.google",
+    "whatsapp.net", "whatsapp.com", "facebook.com", "fbcdn.net", "instagram.com", "meta.com",
+    "apple.com", "icloud.com", "cloudflare.com", "cloudflare-dns.com",
+    "tiktokv.com", "tiktokcdn.com", "byteoversea.com", "akamaized.net", "fastly.net",
+)
+
+COMMON_DEST_IP_NETS = tuple(ipaddress.ip_network(c) for c in (
+    "57.144.0.0/16", "157.240.0.0/16", "31.13.0.0/16", "163.70.0.0/16",
+    "172.217.0.0/16", "142.250.0.0/15", "74.125.0.0/16", "216.58.0.0/16", "172.253.0.0/16",
+    "8.8.8.0/24", "8.8.4.0/24", "1.1.1.0/24", "1.0.0.0/24",
+    "104.16.0.0/12", "172.64.0.0/13",
+    "192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24",
+))
+
+OEM_DOMAIN_TAGS = (
+    ("xiaomi", ("xiaomi.com", "xiaomi.net", "miui.com")),
+    ("oppo_realme", ("heytapmobile.com", "coloros.com", "oppomobile.com")),
+    ("samsung", ("samsungcloud.com", "samsungapps.com", "ospserver.net")),
+    ("vivo", ("vivo.com.cn", "vivo.com")),
+    ("apple", ("icloud.com", "push.apple.com")),
+)
 
 CF_NETWORKS = tuple(
     ipaddress.ip_network(cidr)
@@ -537,7 +686,7 @@ def parse_raw_ip_obj(addr):
     except ValueError:
         return None
 
-def merge_ip_record(bucket, ip_id, family, subnet, ts, hits=1, is_live=False, subnet16=None):
+def merge_ip_record(bucket, ip_id, family, subnet, ts, hits=1, is_live=False, subnet16=None, api_last_seen=None):
     if subnet16 is None:
         subnet16 = subnet
     rec = bucket.get(ip_id)
@@ -550,6 +699,7 @@ def merge_ip_record(bucket, ip_id, family, subnet, ts, hits=1, is_live=False, su
             "subnet": subnet,
             "subnet16": subnet16,
             "is_live": is_live,
+            "api_last_seen": api_last_seen,
         }
     else:
         rec["hits"] += hits
@@ -561,6 +711,10 @@ def merge_ip_record(bucket, ip_id, family, subnet, ts, hits=1, is_live=False, su
             rec["is_live"] = True
         if "subnet16" not in rec:
             rec["subnet16"] = subnet16
+        if api_last_seen is not None:
+            prev = rec.get("api_last_seen")
+            if prev is None or api_last_seen > prev:
+                rec["api_last_seen"] = api_last_seen
 
 def evaluate_identities(ip_dict, apply_min_hits=True):
     filtered = {}
@@ -655,9 +809,16 @@ def fetch_online_api(target_emails):
                 # Loopback/unspecified sources cannot identify clients.
                 continue
             ip_id, fam, subnet, sub16 = info
+            raw_last_seen = entry.get("lastSeen")
+            api_ls = None
+            if isinstance(raw_last_seen, (int, float)) and int(raw_last_seen) > 0:
+                api_ls = int(raw_last_seen)
+            elif isinstance(raw_last_seen, str) and raw_last_seen.isdigit() and int(raw_last_seen) > 0:
+                api_ls = int(raw_last_seen)
             # v26 OnlineMap lastSeen is link-add time, NOT packet activity.
-            # Stamp current membership so live peers overlap even within a /24.
-            merge_ip_record(bucket, ip_id, fam, subnet, observed_at, is_live=True, subnet16=sub16)
+            # Stamp current membership so live peers overlap even within a /24,
+            # while keeping api_last_seen as auxiliary metadata for non-mux staleness checks.
+            merge_ip_record(bucket, ip_id, fam, subnet, observed_at, is_live=True, subnet16=sub16, api_last_seen=api_ls)
         return bucket
 
     try:
@@ -711,7 +872,7 @@ def fetch_online_api(target_emails):
                     raise ValueError("invalid response")
                 if not payload or not ("ips" in payload or "name" in payload):
                     raise ValueError("unidentified response")
-                return email, parse_ips([{"ip": ip} for ip in payload.get("ips", {})], started), None, started
+                return email, parse_ips([{"ip": ip, "lastSeen": ls} for ip, ls in payload.get("ips", {}).items()], started), None, started
             except subprocess.TimeoutExpired:
                 return email, None, "api_timeout", started
             except (OSError, ValueError, TypeError, AttributeError):
@@ -900,30 +1061,100 @@ if mode_op == "sample":
         save_warn_samples(proto, warn_samples_by_proto[proto])
     sys.exit(0)
 
+line_re_dest = re.compile(
+    r"^(\d{4}/\d{2}/\d{2}\s+\d{2}:\d{2}:\d{2})(?:\.\d+)?\s+(?:from\s+)?(\S+)\s+accepted\s+(\S+)\s+.*\bemail:\s*(\S+)"
+)
+
+def cgnat_carrier_name(ip_str):
+    try:
+        ip_obj = ipaddress.ip_address(ip_str)
+    except ValueError:
+        return None
+    if ip_obj.version != 4:
+        return None
+    for name, nets in CGNAT_CARRIER_POOLS:
+        if any(ip_obj in net for net in nets):
+            return name
+    return None
+
+def same_cgnat_carrier(ip_a, ip_b):
+    try:
+        a = ipaddress.ip_address(ip_a)
+        b = ipaddress.ip_address(ip_b)
+    except ValueError:
+        return False
+    if a.version != 4 or b.version != 4:
+        return False
+    ca = cgnat_carrier_name(ip_a)
+    cb = cgnat_carrier_name(ip_b)
+    if ca and ca == cb:
+        return True
+    return str(ipaddress.ip_network(f"{ip_a}/16", strict=False)) == str(ipaddress.ip_network(f"{ip_b}/16", strict=False))
+
+def extract_dest_host_port(dest):
+    if not dest:
+        return "", ""
+    s = dest.strip().lower()
+    if s.startswith("tcp:") or s.startswith("udp:"):
+        s = s[4:]
+    if s.startswith("["):
+        end = s.find("]")
+        if end != -1:
+            host = s[1:end]
+            port = s[end + 2:] if end + 1 < len(s) and s[end + 1] == ":" else ""
+            return host, port
+    if ":" in s:
+        host, port = s.rsplit(":", 1)
+        return host, port
+    return s, ""
+
+def is_specific_dest_host(dest):
+    host, port = extract_dest_host_port(dest)
+    if not host or port in ("53", "853"):
+        return False
+    if any(sub in host for sub in COMMON_DEST_SUBSTRINGS):
+        return False
+    try:
+        ip_obj = ipaddress.ip_address(host)
+        if any(ip_obj in net for net in COMMON_DEST_IP_NETS):
+            return False
+    except ValueError:
+        pass
+    return True
+
+def detect_oem_tag(host):
+    for tag, domains in OEM_DOMAIN_TAGS:
+        if any(d in host for d in domains):
+            return tag
+    return None
+
 def read_access_window(target_emails, start_ts, end_ts):
-    """Read bounded access.log tail once for target emails in [start_ts, end_ts]."""
+    """Read bounded access.log tail once for target emails in [start_ts, end_ts].
+    Returns (activity, dest_stats, covers_window).
+    """
     if not target_emails or not os.path.isfile(access_log):
-        return {}, False
-    tail_bytes = 2 * 1024 * 1024
+        return {}, {}, False
+    tail_bytes = 4 * 1024 * 1024
     try:
         with open(access_log, "rb") as f:
             offset = max(0, f.seek(0, os.SEEK_END) - tail_bytes)
             f.seek(offset)
             data = f.read(tail_bytes)
     except OSError:
-        return {}, False
+        return {}, {}, False
     if offset:
         data = data.partition(b"\n")[2]
     complete = data.rpartition(b"\n")[0]
     activity = {}
+    dest_stats = {}
     covers_window = not offset
     for line in complete.split(b"\n"):
         if b" accepted " not in line or b" email: " not in line:
             continue
-        match = line_re.match(line.decode(errors="replace"))
+        match = line_re_dest.match(line.decode(errors="replace"))
         if not match:
             continue
-        stamp, src, email = match.groups()
+        stamp, src, dest, email = match.groups()
         if email not in target_emails and covers_window:
             continue
         try:
@@ -939,7 +1170,187 @@ def read_access_window(target_emails, start_ts, end_ts):
             continue
         ip_id, fam, _, _ = info
         activity.setdefault(email, {}).setdefault(ts, set()).add((ip_id, fam))
-    return activity, covers_window
+        ds = dest_stats.setdefault(email, {}).setdefault(ip_id, {
+            "hits": 0,
+            "first_ts": ts,
+            "last_ts": ts,
+            "spec_hosts": set(),
+            "dot_servers": set(),
+            "oem_hits": {},
+        })
+        ds["hits"] += 1
+        if ts < ds["first_ts"]:
+            ds["first_ts"] = ts
+        if ts > ds["last_ts"]:
+            ds["last_ts"] = ts
+        host, port = extract_dest_host_port(dest)
+        if port == "853" and host:
+            ds["dot_servers"].add(host)
+        if host:
+            oem = detect_oem_tag(host)
+            if oem:
+                ds["oem_hits"][oem] = ds["oem_hits"].get(oem, 0) + 1
+            if is_specific_dest_host(dest):
+                ds["spec_hosts"].add(host)
+    return activity, dest_stats, covers_window
+
+def filter_silent_stale_ips(live_dict, email_activity, email_dests, ss_statuses, covers_window, ref_ts):
+    """Drop stale zombie OnlineMap IPs that have stopped opening non-mux streams
+    for >= silent_zombie_sec while another IP of the same user is actively streaming.
+    Preserves long-lived idle/mux peers when no non-mux migration signal exists.
+    """
+    if detect_mode != "balanced" or not covers_window or not email_activity or len(live_dict) <= 1:
+        return live_dict, []
+
+    recent_start = ref_ts - silent_zombie_sec
+    active_ips = set()
+    recent_hits = {}
+    for ts, items in email_activity.items():
+        if ts < recent_start:
+            continue
+        for ip_id, _ in items:
+            if ip_id in live_dict:
+                recent_hits[ip_id] = recent_hits.get(ip_id, 0) + 1
+
+    for ip_id in live_dict:
+        ds = email_dests.get(ip_id)
+        if not ds:
+            continue
+        # Count raw hits in the recent window: check both ds["hits"] and recent_hits
+        if ds["last_ts"] >= ref_ts - 60 and (ds["hits"] >= 5 or recent_hits.get(ip_id, 0) >= 5):
+            active_ips.add(ip_id)
+
+    if not active_ips:
+        return live_dict, []
+
+    kept = {}
+    dropped = []
+    for ip_id, rec in live_dict.items():
+        if ip_id in active_ips:
+            kept[ip_id] = rec
+            continue
+        if ss_statuses and ss_statuses.get(ip_id) in ("FLOWING", "IDLE_ALIVE"):
+            kept[ip_id] = rec
+            continue
+        api_ls = rec.get("api_last_seen")
+        ds = email_dests.get(ip_id)
+        log_last = ds["last_ts"] if ds else None
+        # Must have zero new accepted streams in the last silent_zombie_sec
+        if log_last is not None and log_last >= recent_start:
+            kept[ip_id] = rec
+            continue
+        if api_ls is None or api_ls >= recent_start:
+            kept[ip_id] = rec
+            continue
+        # Safety guard: require either prior non-mux burst that went silent (Guard A)
+        # OR same carrier/IPv6 /48 with >= 240s silence and a newer active peer (Guard B).
+        guard_a = bool(ds and ds["hits"] >= 2 and ds["last_ts"] < recent_start)
+        guard_b = False
+        if api_ls < ref_ts - max(240, silent_zombie_sec):
+            for act_ip in active_ips:
+                act_rec = live_dict[act_ip]
+                act_ds = email_dests.get(act_ip)
+                same_net = (
+                    (rec["family"] == 4 and act_rec["family"] == 4 and same_cgnat_carrier(ip_id, act_ip))
+                    or (rec["family"] == 6 and act_rec["family"] == 6 and rec.get("subnet16") == act_rec.get("subnet16"))
+                )
+                if same_net and act_ds and act_ds["last_ts"] > api_ls:
+                    guard_b = True
+                    break
+        if guard_a or guard_b:
+            dropped.append(ip_id)
+        else:
+            kept[ip_id] = rec
+
+    if not kept:
+        return live_dict, []
+    return kept, dropped
+
+def is_pair_cgnat_same_device(ip_a, ip_b, email_activity, email_dests):
+    """Identify whether two concurrent IPv4s belong to ONE device behind
+    carrier per-flow CGNAT load balancing (e.g. XL Axiata XLNET-ID via Cloudflare).
+    Returns (is_same_device, specific_overlap_count).
+    """
+    if not same_cgnat_carrier(ip_a, ip_b):
+        return False, 0
+    ds_a = email_dests.get(ip_a)
+    ds_b = email_dests.get(ip_b)
+    if not ds_a or not ds_b or ds_a["hits"] < 2 or ds_b["hits"] < 2:
+        return False, 0
+
+    # Hard Veto 1: mutually exclusive DNS-over-TLS (:853) servers -> 2 different devices
+    dot_a = ds_a.get("dot_servers") or set()
+    dot_b = ds_b.get("dot_servers") or set()
+    if dot_a and dot_b and dot_a.isdisjoint(dot_b):
+        return False, 0
+
+    # Hard Veto 2: mutually exclusive phone OEM telemetry -> 2 different phone brands
+    oem_a = {k for k, v in (ds_a.get("oem_hits") or {}).items() if v >= 2}
+    oem_b = {k for k, v in (ds_b.get("oem_hits") or {}).items() if v >= 2}
+    if oem_a and oem_b and oem_a.isdisjoint(oem_b):
+        return False, 0
+
+    # Shared-second ratio over active seconds of this pair
+    pair = {ip_a, ip_b}
+    total_secs = 0
+    shared_secs = 0
+    for ts, items in email_activity.items():
+        ips = {ip for ip, _ in items} & pair
+        if not ips:
+            continue
+        total_secs += 1
+        if len(ips) == 2:
+            shared_secs += 1
+    if total_secs == 0:
+        return False, 0
+    shared_ratio = shared_secs / total_secs
+    if shared_ratio > 0.25:
+        return False, 0
+
+    ov_spec = (ds_a.get("spec_hosts") or set()) & (ds_b.get("spec_hosts") or set())
+    ov_count = len(ov_spec)
+    if ov_count >= 3 or (ov_count >= 2 and shared_ratio <= 0.10):
+        return True, ov_count
+    return False, 0
+
+def collapse_cgnat_dual_ips(live_dict, email_activity, email_dests):
+    """Merge verified single-device CGNAT dual-IP pairs (max 2 IPs per device)."""
+    if detect_mode != "balanced" or not email_activity or not email_dests or len(live_dict) <= 1:
+        return live_dict, 0
+    v4_keys = sorted(k for k, rec in live_dict.items() if rec.get("family") == 4)
+    if len(v4_keys) <= 1:
+        return live_dict, 0
+
+    scored_pairs = []
+    for i in range(len(v4_keys)):
+        for j in range(i + 1, len(v4_keys)):
+            a, b = v4_keys[i], v4_keys[j]
+            ok, ov = is_pair_cgnat_same_device(a, b, email_activity, email_dests)
+            if ok:
+                scored_pairs.append((ov, a, b))
+    if not scored_pairs:
+        return live_dict, 0
+
+    scored_pairs.sort(key=lambda x: (-x[0], x[1], x[2]))
+    used = set()
+    working = {k: dict(v) for k, v in live_dict.items()}
+    merged_count = 0
+    for _, a, b in scored_pairs:
+        if a in used or b in used:
+            continue
+        used.add(a)
+        used.add(b)
+        last_a = email_dests[a]["last_ts"]
+        last_b = email_dests[b]["last_ts"]
+        keep, drop = (b, a) if last_b >= last_a else (a, b)
+        merged = dict(working[keep])
+        merged["first_ts"] = min(working[a]["first_ts"], working[b]["first_ts"])
+        merged["last_ts"] = max(working[a]["last_ts"], working[b]["last_ts"])
+        merged["hits"] = working[a]["hits"] + working[b]["hits"]
+        working[keep] = merged
+        del working[drop]
+        merged_count += 1
+    return working, merged_count
 
 def enrich_live_records_with_log(email, ip_dict, email_activity):
     """For balanced CGNAT/IPv6 handover collapse on OnlineMap snapshots, replace
@@ -1202,8 +1613,12 @@ if detect_mode == "balanced" and mode_op == "scan":
             log_enrich_targets.add(email)
 
 enrich_activity = {}
+enrich_dests = {}
+enrich_covers = False
 if log_enrich_targets:
-    enrich_activity, _ = read_access_window(log_enrich_targets, now_ts - handover_window, now_ts + 60)
+    enrich_activity, enrich_dests, enrich_covers = read_access_window(
+        log_enrich_targets, now_ts - handover_window, now_ts + 60
+    )
 
 pending_locks = []
 for email, entries in sorted(candidates.items()):
@@ -1215,6 +1630,12 @@ for email, entries in sorted(candidates.items()):
         full_ips = get_user_ip_dict(proto, email, prefer_tail=False)
         if email in enrich_activity:
             full_ips = enrich_live_records_with_log(email, full_ips, enrich_activity[email])
+            full_ips, _ = filter_silent_stale_ips(
+                full_ips, enrich_activity[email], enrich_dests.get(email, {}), None, enrich_covers, now_ts
+            )
+            full_ips, _ = collapse_cgnat_dual_ips(
+                full_ips, enrich_activity[email], enrich_dests.get(email, {})
+            )
         eff_full, ips_full, collapsed_full = evaluate_identities(full_ips, apply_min_hits=True)
 
         if not valid_warn:
@@ -1256,6 +1677,12 @@ for email, entries in sorted(candidates.items()):
         tail_ips = get_user_ip_dict(proto, email, prefer_tail=True)
         if email in enrich_activity:
             tail_ips = enrich_live_records_with_log(email, tail_ips, enrich_activity[email])
+            tail_ips, _ = filter_silent_stale_ips(
+                tail_ips, enrich_activity[email], enrich_dests.get(email, {}), None, enrich_covers, now_ts
+            )
+            tail_ips, _ = collapse_cgnat_dual_ips(
+                tail_ips, enrich_activity[email], enrich_dests.get(email, {})
+            )
         st = update_sample_state(proto, email, warn_ts, ip_limit, tail_ips)
 
         # In balanced mode, if all networks/towers changed completely since Strike 1,
@@ -1385,8 +1812,12 @@ def collapse_handovers_for_email(live_dict, email_activity, covers_window):
         return live_dict, []
     earliest_live_ts = min(live_ts)
 
-    # Disqualify only if a non-live 3rd IP overlapped/interleaved after the live pair began.
+    # Disqualify only if a non-live 3rd IP was active recently (within active_tail_sec)
+    # after the live pair began; old pre-handover dead IPs must not veto a handover.
+    recent_cutoff = now_ts - active_tail_sec
     for ts, items in email_activity.items():
+        if ts < recent_cutoff:
+            continue
         for ip_id, _ in items:
             if ip_id not in live_ids and ts >= earliest_live_ts:
                 return live_dict, []
@@ -1479,6 +1910,7 @@ ip_owner_count = {ip_id: len(owners) for ip_id, owners in ip_owner_sets.items()}
 
 flowing_over_limit = set()
 stale_filtered_keys = set()
+ss_statuses_by_key = {}
 if detect_mode == "balanced" and ss_snapshots and confirming:
     for key, (_, _, ip_limit) in list(confirming.items()):
         proto, email = key
@@ -1487,6 +1919,7 @@ if detect_mode == "balanced" and ss_snapshots and confirming:
             ip_id: classify_ip_socket_activity(ip_id, ss_snapshots, ip_owner_count)
             for ip_id in current
         }
+        ss_statuses_by_key[key] = statuses
         non_stale = {ip_id: rec for ip_id, rec in current.items() if statuses[ip_id] != "STALE_ZOMBIE"}
         if len(non_stale) < len(current):
             active_count, _, _ = evaluate_identities(non_stale, apply_min_hits=False)
@@ -1500,7 +1933,9 @@ if detect_mode == "balanced" and ss_snapshots and confirming:
 
 handover_candidates = {}
 handover_activity = {}
+handover_dests = {}
 handover_covers = False
+confirm_end_ts = now_ts + int(time.monotonic() - api_clock_start)
 if detect_mode == "balanced" and confirming:
     for key, (_, _, ip_limit) in confirming.items():
         if key in stale_filtered_keys or key in flowing_over_limit:
@@ -1508,11 +1943,10 @@ if detect_mode == "balanced" and confirming:
         _, email = key
         handover_candidates[key] = live_data[email]
     if handover_candidates:
-        end_ts = now_ts + int(time.monotonic() - api_clock_start)
-        handover_activity, handover_covers = read_access_window(
+        handover_activity, handover_dests, handover_covers = read_access_window(
             {email for _, email in handover_candidates},
             now_ts - handover_window,
-            end_ts,
+            confirm_end_ts,
         )
 
 for (proto, email), (uuid_val, exp, ip_limit) in confirming.items():
@@ -1523,16 +1957,41 @@ for (proto, email), (uuid_val, exp, ip_limit) in confirming.items():
         print(f"DEFER|{proto}|{email}|stale_peer_no_traffic")
         continue
     if (proto, email) in handover_candidates:
-        collapsed_map, collapsed_fams = collapse_handovers_for_email(
-            live_data[email],
-            handover_activity.get(email, {}),
+        em_act = handover_activity.get(email, {})
+        em_dests = handover_dests.get(email, {})
+        working_map = live_data[email]
+
+        # 1. Drop confirmed silent zombie IPs behind Cloudflare (non-mux)
+        working_map, dropped_silent = filter_silent_stale_ips(
+            working_map, em_act, em_dests, ss_statuses_by_key.get((proto, email)), handover_covers, confirm_end_ts
+        )
+        if dropped_silent:
+            silent_count, _, _ = evaluate_identities(working_map, apply_min_hits=False)
+            if silent_count <= ip_limit:
+                print(f"DEFER|{proto}|{email}|stale_silent_peer")
+                continue
+
+        # 2. Collapse sequential handovers (airplane mode / network switch / tower handover)
+        working_map, collapsed_fams = collapse_handovers_for_email(
+            working_map,
+            em_act,
             handover_covers,
         )
         if collapsed_fams:
-            ho_count, _, _ = evaluate_identities(collapsed_map, apply_min_hits=False)
+            ho_count, _, _ = evaluate_identities(working_map, apply_min_hits=False)
             if ho_count <= ip_limit:
                 reason = "ipv4_handover_pattern" if 4 in collapsed_fams else "ipv6_handover_pattern"
                 print(f"DEFER|{proto}|{email}|{reason}")
+                continue
+
+        # 3. Collapse verified single-device carrier CGNAT dual-IP pairs
+        working_map, cgnat_merged = collapse_cgnat_dual_ips(
+            working_map, em_act, em_dests
+        )
+        if cgnat_merged:
+            cg_count, _, _ = evaluate_identities(working_map, apply_min_hits=False)
+            if cg_count <= ip_limit:
+                print(f"DEFER|{proto}|{email}|cgnat_same_device_dual_ip")
                 continue
     evidence = json.dumps(confirmation_evidence[(proto, email)], separators=(",", ":"))
     # Log the final CURRENT snapshot, never historical IPs absent from it.
@@ -1585,7 +2044,9 @@ if [[ -n "$ACTIONS" ]]; then
                 if declare -F send_account_status_notif >/dev/null 2>&1; then
                     send_account_status_notif "$proto" "$user" "locked" "multi_ip" "{\"ip_count\":${ip_count},\"ip_limit\":${ip_limit},\"duration_min\":${DURATION_MIN},\"ips\":\"${ips_csv}\"}"
                 fi
-                NEED_RESTART=1
+                if ! xray_api_remove_user "$proto" "$user"; then
+                    NEED_RESTART=1
+                fi
                 ;;
         esac
     done <<< "$ACTIONS"

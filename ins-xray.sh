@@ -873,6 +873,7 @@ cat <<EOF> /etc/xray/config.json
      "listen": "127.0.0.1",
      "port": 10001,
      "protocol": "vless",
+     "tag": "vless-ws",
       "settings": {
           "decryption":"none",
             "clients": [
@@ -896,6 +897,7 @@ cat <<EOF> /etc/xray/config.json
     "listen": "127.0.0.1",
     "port": 10002,
     "protocol": "vmess",
+    "tag": "vmess-ws",
      "settings": {
            "clients": [
               {
@@ -919,6 +921,7 @@ cat <<EOF> /etc/xray/config.json
     "listen": "127.0.0.1",
     "port": 10003,
     "protocol": "trojan",
+    "tag": "trojan-ws",
      "settings": {
          "decryption":"none",		
           "clients": [
@@ -943,6 +946,7 @@ cat <<EOF> /etc/xray/config.json
         "listen": "127.0.0.1",
        "port": 10004,
        "protocol": "shadowsocks",
+       "tag": "ss-ws",
        "settings": {
           "clients": [
           {
@@ -967,6 +971,7 @@ cat <<EOF> /etc/xray/config.json
        "listen": "127.0.0.1",
        "port": 10005,
        "protocol": "vless",
+       "tag": "vless-grpc",
        "settings": {
         "decryption":"none",
           "clients": [
@@ -990,6 +995,7 @@ cat <<EOF> /etc/xray/config.json
      "listen": "127.0.0.1",
      "port": 10006,
     "protocol": "vmess",
+    "tag": "vmess-grpc",
      "settings": {
            "clients": [
               {
@@ -1013,6 +1019,7 @@ cat <<EOF> /etc/xray/config.json
        "listen": "127.0.0.1",
        "port": 10007,
        "protocol": "trojan",
+       "tag": "trojan-grpc",
        "settings": {
          "decryption":"none",
             "clients": [
@@ -1036,6 +1043,7 @@ cat <<EOF> /etc/xray/config.json
    "listen": "127.0.0.1",
    "port": 10008,
    "protocol": "shadowsocks",
+   "tag": "ss-grpc",
    "settings": {
        "clients": [
          {
@@ -1115,6 +1123,7 @@ cat <<EOF> /etc/xray/config.json
   "stats": {},
   "api": {
     "services": [
+      "HandlerService",
       "StatsService"
     ],
     "tag": "api"
