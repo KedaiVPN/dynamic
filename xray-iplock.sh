@@ -407,11 +407,15 @@ COMMON_DEST_IP_NETS = tuple(ipaddress.ip_network(c) for c in (
 
 OEM_DOMAIN_TAGS = (
     ("xiaomi", ("xiaomi.com", "xiaomi.net", "miui.com")),
-    ("oppo_realme", ("heytapmobile.com", "coloros.com", "oppomobile.com")),
+    ("oppo_realme", ("heytapmobile.com", "heytapdl.com", "coloros.com", "oppomobile.com")),
     ("samsung", ("samsungcloud.com", "samsungapps.com", "ospserver.net")),
     ("vivo", ("vivo.com.cn", "vivo.com")),
     ("apple", ("icloud.com", "push.apple.com")),
 )
+
+COMMON_DNS_HOSTS = frozenset((
+    "8.8.8.8", "8.8.4.4", "1.1.1.1", "1.0.0.0", "dns.google", "cloudflare-dns.com",
+))
 
 CF_NETWORKS = tuple(
     ipaddress.ip_network(cidr)
@@ -1111,6 +1115,7 @@ def read_access_window(target_emails, start_ts, end_ts):
             "spec_hosts": set(),
             "dot_servers": set(),
             "oem_hits": {},
+            "sec_hosts": {},
         })
         ds["hits"] += 1
         if ts < ds["first_ts"]:
@@ -1121,6 +1126,8 @@ def read_access_window(target_emails, start_ts, end_ts):
         if port == "853" and host:
             ds["dot_servers"].add(host)
         if host:
+            if port not in ("53", "853") and host not in COMMON_DNS_HOSTS:
+                ds["sec_hosts"].setdefault(ts, set()).add(host)
             oem = detect_oem_tag(host)
             if oem:
                 ds["oem_hits"][oem] = ds["oem_hits"].get(oem, 0) + 1
@@ -1238,12 +1245,27 @@ def is_pair_cgnat_same_device(ip_a, ip_b, email_activity, email_dests):
     if total_secs == 0:
         return False, 0
     shared_ratio = shared_secs / total_secs
-    if shared_ratio > 0.25:
+    if shared_ratio > 0.55:
         return False, 0
 
     ov_spec = (ds_a.get("spec_hosts") or set()) & (ds_b.get("spec_hosts") or set())
     ov_count = len(ov_spec)
-    if ov_count >= 3 or (ov_count >= 2 and shared_ratio <= 0.10):
+    if ov_count >= 4:
+        return True, ov_count
+    if ov_count >= 3:
+        if shared_ratio <= 0.25:
+            return True, ov_count
+        if shared_ratio <= 0.50:
+            sec_a = ds_a.get("sec_hosts") or {}
+            sec_b = ds_b.get("sec_hosts") or {}
+            same_sec_same_host = sum(
+                1 for ts in (sec_a.keys() & sec_b.keys())
+                if (sec_a[ts] & sec_b[ts])
+            )
+            if same_sec_same_host >= 2:
+                return True, ov_count
+        return False, 0
+    if ov_count >= 2 and shared_ratio <= 0.10:
         return True, ov_count
     return False, 0
 

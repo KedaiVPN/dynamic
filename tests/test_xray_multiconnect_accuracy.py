@@ -476,6 +476,100 @@ if snapshots:
         self.run_tick(T0 + 300)
         self.assertIn('vm_u ', (self.limits / 'iplock-vmess').read_text())
 
+    def test_phase5_xl_cgnat_per_flow_high_shared_ratio_strong_spec_collapses(self):
+        # Reproduce RebeccaVM861 17:21:02 (1 Oppo/Realme phone on XL per-flow CGNAT):
+        # 50/50 split with ~30% shared seconds, identical DoT, heytapdl.com, and 4 specific hosts -> 1 device.
+        self._set_cf_edge_ss()
+        self.set_api({'vm_u': ['112.215.208.128', '112.215.253.49']})
+        rows = [
+            # 3 shared seconds out of 10 active seconds -> shared_ratio = 0.30 (> 0.25, <= 0.55)
+            (T0 - 90, '112.215.208.128', 'vm_u', 'tcp:8.8.8.8:853'),
+            (T0 - 90, '112.215.253.49', 'vm_u', 'tcp:8.8.8.8:853'),
+            (T0 - 80, '112.215.208.128', 'vm_u', 'udp:feed16-normal-sg.capcutapi.com:443'),
+            (T0 - 80, '112.215.253.49', 'vm_u', 'udp:log32-normal-sg.capcutapi.com:443'),
+            (T0 - 70, '112.215.208.128', 'vm_u', 'udp:71.18.74.211:443'),
+            (T0 - 70, '112.215.253.49', 'vm_u', 'udp:71.18.74.211:443'),
+            # 7 non-shared seconds giving 4 shared specific hosts + same heytapdl.com OEM
+            (T0 - 60, '112.215.208.128', 'vm_u', 'udp:log32-normal-sg.capcutapi.com:443'),
+            (T0 - 55, '112.215.253.49', 'vm_u', 'udp:feed16-normal-sg.capcutapi.com:443'),
+            (T0 - 50, '112.215.208.128', 'vm_u', 'udp:36.64.249.99:443'),
+            (T0 - 45, '112.215.253.49', 'vm_u', 'udp:36.64.249.99:443'),
+            (T0 - 40, '112.215.208.128', 'vm_u', 'tcp:mdp-appconf-id.heytapdl.com:443'),
+            (T0 - 35, '112.215.253.49', 'vm_u', 'tcp:mdp-appconf-sg.heytapdl.com:443'),
+            (T0 - 20, '112.215.208.128', 'vm_u', 'tcp:mdp-appconf-id.heytapdl.com:443'),
+        ]
+        self.append_log(rows)
+        self.run_tick(T0)
+        self.assertFalse((self.limits / 'warn-vmess').read_text().strip())
+        self.assertFalse((self.limits / 'iplock-vmess').read_text().strip())
+
+    def test_phase5_xl_cgnat_same_sec_same_host_split_ov3_collapses(self):
+        # Reproduce RebeccaVM861 17:26:02 (1 phone with ov_spec=3, shared_ratio=0.33 > 0.25, <= 0.50,
+        # and 2 same-second identical non-DNS host splits via UDP+TCP Happy Eyeballs) -> 1 device.
+        self._set_cf_edge_ss()
+        self.set_api({'vm_u': ['112.215.208.128', '112.215.253.49']})
+        rows = [
+            # 2 shared seconds out of 6 active seconds -> ratio = 0.333, same_sec_same_host = 2
+            (T0 - 80, '112.215.208.128', 'vm_u', 'udp:semanticlocation-pa.googleapis.com:443'),
+            (T0 - 80, '112.215.253.49', 'vm_u', 'tcp:semanticlocation-pa.googleapis.com:443'),
+            (T0 - 70, '112.215.208.128', 'vm_u', 'udp:instagram.fcgk27-2.fna.fbcdn.net:443'),
+            (T0 - 70, '112.215.253.49', 'vm_u', 'tcp:instagram.fcgk27-2.fna.fbcdn.net:443'),
+            (T0 - 60, '112.215.208.128', 'vm_u', 'udp:feed16-normal-sg.capcutapi.com:443'),
+            (T0 - 60, '112.215.208.128', 'vm_u', 'udp:log32-normal-sg.capcutapi.com:443'),
+            (T0 - 55, '112.215.253.49', 'vm_u', 'udp:feed16-normal-sg.capcutapi.com:443'),
+            (T0 - 55, '112.215.253.49', 'vm_u', 'udp:log32-normal-sg.capcutapi.com:443'),
+            (T0 - 50, '112.215.208.128', 'vm_u', 'udp:36.64.249.99:443'),
+            (T0 - 45, '112.215.253.49', 'vm_u', 'udp:36.64.249.99:443'),
+        ]
+        self.append_log(rows)
+        self.run_tick(T0)
+        self.assertFalse((self.limits / 'warn-vmess').read_text().strip())
+        self.assertFalse((self.limits / 'iplock-vmess').read_text().strip())
+
+    def test_phase5_xl_cgnat_heytapdl_vs_xiaomi_oem_veto_locks(self):
+        # Even with 4 shared specific hosts, heytapdl.com (oppo_realme) vs xiaomi.com proves 2 phones -> LOCK.
+        self._set_cf_edge_ss()
+        self.set_api({'vm_u': ['112.215.208.128', '112.215.253.49']})
+        for off in (0, 60, 120, 180, 240):
+            self.run_tick(T0 + off)
+        self.append_log([
+            (T0 + 200, '112.215.208.128', 'vm_u', 'tcp:mdp-appconf-id.heytapdl.com:443'),
+            (T0 + 205, '112.215.253.49', 'vm_u', 'tcp:api.ad.intl.xiaomi.com:443'),
+            (T0 + 210, '112.215.208.128', 'vm_u', 'tcp:mdp-appconf-sg.heytapdl.com:443'),
+            (T0 + 215, '112.215.253.49', 'vm_u', 'tcp:find.api.micloud.xiaomi.net:443'),
+            (T0 + 220, '112.215.208.128', 'vm_u', 'udp:site-a.example.id:443'),
+            (T0 + 225, '112.215.253.49', 'vm_u', 'udp:site-a.example.id:443'),
+            (T0 + 230, '112.215.208.128', 'vm_u', 'udp:site-b.example.id:443'),
+            (T0 + 235, '112.215.253.49', 'vm_u', 'udp:site-b.example.id:443'),
+            (T0 + 240, '112.215.208.128', 'vm_u', 'udp:site-c.example.id:443'),
+            (T0 + 245, '112.215.253.49', 'vm_u', 'udp:site-c.example.id:443'),
+            (T0 + 250, '112.215.208.128', 'vm_u', 'udp:site-d.example.id:443'),
+            (T0 + 255, '112.215.253.49', 'vm_u', 'udp:site-d.example.id:443'),
+        ])
+        self.run_tick(T0 + 300)
+        self.assertIn('vm_u ', (self.limits / 'iplock-vmess').read_text())
+
+    def test_phase5_xl_cgnat_excessive_shared_ratio_over_55_still_locks(self):
+        # Even with 4 shared specific hosts, >55% continuous simultaneous seconds still locks.
+        self._set_cf_edge_ss()
+        self.set_api({'vm_u': ['112.215.208.128', '112.215.253.49']})
+        for off in (0, 60, 120, 180, 240):
+            self.run_tick(T0 + off)
+        # 4 shared seconds out of 5 active seconds -> shared_ratio = 0.80 (> 0.55)
+        self.append_log([
+            (T0 + 210, '112.215.208.128', 'vm_u', 'udp:site-a.example.id:443'),
+            (T0 + 210, '112.215.253.49', 'vm_u', 'udp:site-b.example.id:443'),
+            (T0 + 220, '112.215.208.128', 'vm_u', 'udp:site-b.example.id:443'),
+            (T0 + 220, '112.215.253.49', 'vm_u', 'udp:site-a.example.id:443'),
+            (T0 + 230, '112.215.208.128', 'vm_u', 'udp:site-c.example.id:443'),
+            (T0 + 230, '112.215.253.49', 'vm_u', 'udp:site-d.example.id:443'),
+            (T0 + 240, '112.215.208.128', 'vm_u', 'udp:site-d.example.id:443'),
+            (T0 + 240, '112.215.253.49', 'vm_u', 'udp:site-c.example.id:443'),
+            (T0 + 250, '112.215.208.128', 'vm_u', 'udp:only-a.example.id:443'),
+        ])
+        self.run_tick(T0 + 300)
+        self.assertIn('vm_u ', (self.limits / 'iplock-vmess').read_text())
+
     def test_phase5_api_hot_reload_rmu_adu_and_restart_fallback(self):
         # Full JSON config with HandlerService + inbound tags
         full_cfg = """{
