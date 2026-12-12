@@ -115,16 +115,22 @@ sys.exit("Unexpected systemctl action: " + " ".join(args))
                 assert (path.read_bytes(), path.stat().st_mode) == before, (name, "modified", path.name)
             assert not any(action in calls for action in ["enable", "disable", "daemon-reload"]), (name, calls)
             backups = list(folder.glob("slowdns.bak.*"))
+            assert not backups, (name, "old binary backup must not be created")
+            assert "backup:" not in (result.stdout + result.stderr).lower(), name
             if not installed:
-                assert not runtime.exists() and not backups
+                assert not runtime.exists()
                 assert not (folder / "pid").exists()
             elif fail in ("checksum", "download"):
                 assert sha(runtime) == old_hash and not backups
                 assert "stop" not in calls and "start" not in calls
             elif fail in ("start", "runtime"):
-                assert sha(runtime) == old_hash, (name, "rollback failed")
-                assert sha("/proc/" + (folder / "pid").read_text() + "/exe") == old_hash
-                assert "rollback" in (result.stdout + result.stderr).lower(), result.stdout
+                assert sha(runtime) == sha(candidate), (name, "new binary must remain installed")
+                assert "Tidak ada rollback otomatis" in result.stdout, result.stdout
+                assert calls.splitlines().count("start slowdns.service") == 1, calls
+                if fail == "start":
+                    assert not (folder / "pid").exists()
+                else:
+                    assert sha("/proc/" + (folder / "pid").read_text() + "/exe") != sha(candidate)
             else:
                 assert sha(runtime) == sha(candidate)
                 if active:
@@ -133,9 +139,11 @@ sys.exit("Unexpected systemctl action: " + " ".join(args))
                     if current and not stale:
                         assert pid == initial_pid and not backups and "stop" not in calls
                     else:
-                        assert pid != initial_pid and len(backups) == 1 and sha(backups[0]) == old_hash
+                        assert pid != initial_pid and not backups
                 else:
                     assert not (folder / "pid").exists() and "start" not in calls
+            assert not list(folder.glob("slowdns.update.*")), name
+            assert not list(folder.glob("slowdns.rollback.*")), name
             assert runtime.stat().st_mode & 0o777 == 0o755 if installed else True
             print("PASS:", name)
         finally:
@@ -150,8 +158,8 @@ sys.exit("Unexpected systemctl action: " + " ".join(args))
     scenario("not-installed", active=False, installed=False)
     scenario("checksum-rejection", fail="checksum")
     scenario("download-failure", fail="download")
-    scenario("start-failure-rollback", fail="start")
-    scenario("runtime-mismatch-rollback", fail="runtime")
+    scenario("start-failure-without-backup", fail="start")
+    scenario("runtime-mismatch-without-backup", fail="runtime")
     scenario("stale-running-inode", current=True, stale=True)
 
     source = (root / "update.sh").read_text()

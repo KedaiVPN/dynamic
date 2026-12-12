@@ -117,7 +117,7 @@ install_binary() {
 
 update_binary() {
     require_root
-    local tmp backup was_active=0 actual pid attempt ready=0
+    local tmp was_active=0 actual pid attempt ready=0
     if [[ ! -e "$SLOWDNS_BIN" ]]; then
         yellow 'SlowDNS belum terpasang; binary update dilewati tanpa aktivasi.'
         return 0
@@ -154,62 +154,49 @@ update_binary() {
         red 'Checksum binary SlowDNS tidak cocok; update dibatalkan.'
         return 1
     fi
-    backup=$(mktemp "${SLOWDNS_BIN}.bak.$(date -u +%Y%m%dT%H%M%SZ).XXXXXX") || { rm -f "$tmp"; return 1; }
-    if ! cp -p -- "$SLOWDNS_BIN" "$backup" || ! chmod 0755 "$tmp" || ! chown root:root "$tmp"; then
-        rm -f "$tmp" "$backup"
-        red 'Persiapan backup binary SlowDNS gagal.'
+    if ! chmod 0755 "$tmp" || ! chown root:root "$tmp"; then
+        rm -f "$tmp"
+        red 'Persiapan binary SlowDNS gagal.'
         return 1
     fi
     if [[ "$was_active" == 1 ]] && ! systemctl stop slowdns.service; then
         rm -f "$tmp"
-        red "SlowDNS gagal dihentikan; binary lama dipertahankan. Backup: $backup"
+        red 'SlowDNS gagal dihentikan; binary lama dipertahankan.'
         return 1
     fi
-    if mv -f -- "$tmp" "$SLOWDNS_BIN"; then
-        if [[ "$was_active" == 0 ]]; then
-            green "Binary SlowDNS diperbarui; layanan tetap nonaktif. Backup: $backup"
-            return 0
+    if ! mv -f -- "$tmp" "$SLOWDNS_BIN"; then
+        rm -f "$tmp"
+        red 'Penggantian binary SlowDNS gagal; binary lama belum terganti.'
+        if [[ "$was_active" == 1 ]] && ! systemctl start slowdns.service; then
+            red 'Layanan gagal aktif kembali; periksa journalctl -u slowdns.service.'
         fi
-        if systemctl start slowdns.service; then
-            for attempt in 1 2 3 4 5; do
-                sleep 1
-                pid=$(systemctl show -p MainPID --value slowdns.service 2>/dev/null || true)
-                if systemctl is-active --quiet slowdns.service && [[ "$pid" =~ ^[1-9][0-9]*$ && -r "/proc/$pid/exe" ]] && \
-                    [[ "$(sha256sum "/proc/$pid/exe" | awk '{print $1}')" == "$SLOWDNS_BINARY_SHA256" ]]; then
-                    ready=1
-                    break
-                fi
-            done
-            if [[ "$ready" == 1 ]]; then
-                sleep 2
-                if systemctl is-active --quiet slowdns.service && \
-                    [[ "$(systemctl show -p MainPID --value slowdns.service)" == "$pid" ]] && \
-                    [[ "$(sha256sum "$SLOWDNS_BIN" | awk '{print $1}')" == "$SLOWDNS_BINARY_SHA256" ]]; then
-                    green "Binary dan proses SlowDNS diperbarui. Backup: $backup"
-                    return 0
-                fi
+        return 1
+    fi
+    if [[ "$was_active" == 0 ]]; then
+        green 'Binary SlowDNS diperbarui; layanan tetap nonaktif.'
+        return 0
+    fi
+    if systemctl start slowdns.service; then
+        for attempt in 1 2 3 4 5; do
+            sleep 1
+            pid=$(systemctl show -p MainPID --value slowdns.service 2>/dev/null || true)
+            if systemctl is-active --quiet slowdns.service && [[ "$pid" =~ ^[1-9][0-9]*$ && -r "/proc/$pid/exe" ]] && \
+                [[ "$(sha256sum "/proc/$pid/exe" | awk '{print $1}')" == "$SLOWDNS_BINARY_SHA256" ]]; then
+                ready=1
+                break
+            fi
+        done
+        if [[ "$ready" == 1 ]]; then
+            sleep 2
+            if systemctl is-active --quiet slowdns.service && \
+                [[ "$(systemctl show -p MainPID --value slowdns.service)" == "$pid" ]] && \
+                [[ "$(sha256sum "$SLOWDNS_BIN" | awk '{print $1}')" == "$SLOWDNS_BINARY_SHA256" ]]; then
+                green 'Binary dan proses SlowDNS diperbarui.'
+                return 0
             fi
         fi
     fi
-    red 'Update binary SlowDNS gagal; menjalankan rollback.'
-    if [[ "$was_active" == 1 ]] && ! systemctl stop slowdns.service; then
-        red "Rollback tertahan: layanan gagal dihentikan. Backup: $backup"
-        return 1
-    fi
-    rm -f "$tmp"
-    tmp=$(mktemp "${SLOWDNS_BIN}.rollback.XXXXXX") || return 1
-    if ! cp -p -- "$backup" "$tmp" || ! mv -f -- "$tmp" "$SLOWDNS_BIN"; then
-        rm -f "$tmp"
-        red "Rollback binary gagal. Pulihkan backup: $backup"
-        return 1
-    fi
-    if [[ "$was_active" == 1 ]]; then
-        if ! systemctl start slowdns.service || ! systemctl is-active --quiet slowdns.service; then
-            red "Binary lama dipulihkan tetapi layanan gagal aktif. Periksa journalctl -u slowdns.service; backup: $backup"
-            return 1
-        fi
-    fi
-    red "Rollback selesai; binary lama dipulihkan. Backup: $backup"
+    red 'Binary SlowDNS sudah diganti tetapi verifikasi layanan gagal; periksa journalctl -u slowdns.service. Tidak ada rollback otomatis.'
     return 1
 }
 
