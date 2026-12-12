@@ -14,7 +14,9 @@ assert_contains() {
 
 assert_contains setup.sh 'download_or_copy "slowdns.sh" "/usr/bin/slowdns"'
 assert_contains setup.sh 'download_or_copy "slowdns-config.sh" "/usr/lib/slowdns-config.sh"'
-assert_contains update.sh 'update_local_script "slowdns.sh" "/usr/bin/slowdns"'
+assert_contains update.sh 'update_slowdns_runtime || exit 1'
+assert_contains update.sh '/usr/bin/slowdns update-binary'
+assert_contains slowdns.sh '3d1cbbd7a7d1dcedbc9a444a77d49668e29a65e08e6410785c1b12ea7f2ba51b'
 assert_contains update.sh 'update_library_script "slowdns-config.sh" "/usr/lib/slowdns-config.sh"'
 assert_contains menu-ssh.sh '12) clear && printf '\''\033[3J'\'' ; slowdns ;;'
 assert_contains menu-ssh.sh 'SLOWDNS'
@@ -70,7 +72,7 @@ assert_contains slowdns.sh 'SLOWDNS_UDP_ADDR'
 assert_contains slowdns.sh 'slowdns-linux-amd64'
 [[ -f slowdns-linux-amd64 ]]
 [[ ! -e slowdns-linux-amd64.tar.gz ]]
-[[ "$(sha256sum slowdns-linux-amd64 | awk '{print $1}')" == '4a455c89e219cc7d045beaf425f3870a023056bbe593aeb9be55f2f2948f98b7' ]]
+[[ "$(sha256sum slowdns-linux-amd64 | awk '{print $1}')" == '3d1cbbd7a7d1dcedbc9a444a77d49668e29a65e08e6410785c1b12ea7f2ba51b' ]]
 
 if grep -nE 'SLOWDNS_PACKAGE|tar -xzf|slowdns-linux-amd64\.tar\.gz' slowdns.sh >/dev/null; then
     echo 'FAIL: manager must distribute only the audited runtime binary, not the vendor archive/installer bundle' >&2

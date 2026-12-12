@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Official HTTP Custom SlowDNS package manager.
-# The bundled package is the ePro release compatible with HC 8.1.5.942.
+# Bash, systemd, Linux amd64; run: bash slowdns.sh update-binary
+# Official HTTP Custom SlowDNS package manager, HC v8.1.15-Patch1.949.
 SLOWDNS_DIR=${SLOWDNS_DIR:-/root/slowdns}
 SLOWDNS_LEGACY_DIR=${SLOWDNS_LEGACY_DIR:-/etc/slowdns}
 SLOWDNS_ENV_FILE=${SLOWDNS_ENV_FILE:-$SLOWDNS_DIR/slowdns.env}
@@ -11,7 +11,7 @@ SLOWDNS_KEY=${SLOWDNS_KEY:-$SLOWDNS_DIR/server.key}
 SLOWDNS_PUB=${SLOWDNS_PUB:-$SLOWDNS_DIR/server.pub}
 SLOWDNS_SERVICE=${SLOWDNS_SERVICE:-/etc/systemd/system/slowdns.service}
 SLOWDNS_BINARY_URL=${SLOWDNS_BINARY_URL:-https://raw.githubusercontent.com/KedaiVPN/dynamic/main/slowdns-linux-amd64}
-SLOWDNS_BINARY_SHA256=${SLOWDNS_BINARY_SHA256:-4a455c89e219cc7d045beaf425f3870a023056bbe593aeb9be55f2f2948f98b7}
+SLOWDNS_BINARY_SHA256=${SLOWDNS_BINARY_SHA256:-3d1cbbd7a7d1dcedbc9a444a77d49668e29a65e08e6410785c1b12ea7f2ba51b}
 SLOWDNS_RESOLVER=${SLOWDNS_RESOLVER:-1.1.1.1:53}
 SLOWDNS_UPSTREAM=${SLOWDNS_UPSTREAM:-127.0.0.1:10053}
 if [[ "$SLOWDNS_SERVICE" == "/etc/systemd/system/slowdns.service" ]]; then
@@ -113,6 +113,104 @@ install_binary() {
     fi
     install -m 0755 "$tmp" "$SLOWDNS_BIN"
     rm -f "$tmp"
+}
+
+update_binary() {
+    require_root
+    local tmp backup was_active=0 actual pid attempt ready=0
+    if [[ ! -e "$SLOWDNS_BIN" ]]; then
+        yellow 'SlowDNS belum terpasang; binary update dilewati tanpa aktivasi.'
+        return 0
+    fi
+    [[ -f "$SLOWDNS_BIN" && ! -L "$SLOWDNS_BIN" ]] || { red 'Path binary SlowDNS tidak valid.'; return 1; }
+    [[ "$(uname -m)" == x86_64 ]] || { red 'Binary SlowDNS ini memerlukan amd64.'; return 1; }
+    command -v systemctl >/dev/null 2>&1 || { red 'systemd tidak tersedia.'; return 1; }
+    # Serialize updates without changing keys, env, unit, firewall or enable state.
+    exec 9>"$SLOWDNS_DIR/.binary-update.lock"
+    flock -w 30 9 || { red 'Update binary SlowDNS lain masih berjalan.'; return 1; }
+    if systemctl is-active --quiet slowdns.service; then was_active=1; fi
+    actual=$(sha256sum "$SLOWDNS_BIN" | awk '{print $1}')
+    if [[ "$actual" == "$SLOWDNS_BINARY_SHA256" ]]; then
+        if [[ "$was_active" == 0 ]]; then
+            green 'Binary SlowDNS sudah terbaru; layanan tetap nonaktif.'
+            return 0
+        fi
+        pid=$(systemctl show -p MainPID --value slowdns.service)
+        if [[ "$pid" =~ ^[1-9][0-9]*$ && -r "/proc/$pid/exe" ]] && \
+            [[ "$(sha256sum "/proc/$pid/exe" | awk '{print $1}')" == "$SLOWDNS_BINARY_SHA256" ]]; then
+            green 'Binary dan proses SlowDNS sudah terbaru.'
+            return 0
+        fi
+    fi
+    tmp=$(mktemp "${SLOWDNS_BIN}.update.XXXXXX") || return 1
+    if ! download_with_retry "$SLOWDNS_BINARY_URL" "$tmp"; then
+        rm -f "$tmp"
+        red 'Download binary SlowDNS gagal; binary dan layanan lama dipertahankan.'
+        return 1
+    fi
+    actual=$(sha256sum "$tmp" | awk '{print $1}')
+    if [[ "$actual" != "$SLOWDNS_BINARY_SHA256" ]]; then
+        rm -f "$tmp"
+        red 'Checksum binary SlowDNS tidak cocok; update dibatalkan.'
+        return 1
+    fi
+    backup=$(mktemp "${SLOWDNS_BIN}.bak.$(date -u +%Y%m%dT%H%M%SZ).XXXXXX") || { rm -f "$tmp"; return 1; }
+    if ! cp -p -- "$SLOWDNS_BIN" "$backup" || ! chmod 0755 "$tmp" || ! chown root:root "$tmp"; then
+        rm -f "$tmp" "$backup"
+        red 'Persiapan backup binary SlowDNS gagal.'
+        return 1
+    fi
+    if [[ "$was_active" == 1 ]] && ! systemctl stop slowdns.service; then
+        rm -f "$tmp"
+        red "SlowDNS gagal dihentikan; binary lama dipertahankan. Backup: $backup"
+        return 1
+    fi
+    if mv -f -- "$tmp" "$SLOWDNS_BIN"; then
+        if [[ "$was_active" == 0 ]]; then
+            green "Binary SlowDNS diperbarui; layanan tetap nonaktif. Backup: $backup"
+            return 0
+        fi
+        if systemctl start slowdns.service; then
+            for attempt in 1 2 3 4 5; do
+                sleep 1
+                pid=$(systemctl show -p MainPID --value slowdns.service 2>/dev/null || true)
+                if systemctl is-active --quiet slowdns.service && [[ "$pid" =~ ^[1-9][0-9]*$ && -r "/proc/$pid/exe" ]] && \
+                    [[ "$(sha256sum "/proc/$pid/exe" | awk '{print $1}')" == "$SLOWDNS_BINARY_SHA256" ]]; then
+                    ready=1
+                    break
+                fi
+            done
+            if [[ "$ready" == 1 ]]; then
+                sleep 2
+                if systemctl is-active --quiet slowdns.service && \
+                    [[ "$(systemctl show -p MainPID --value slowdns.service)" == "$pid" ]] && \
+                    [[ "$(sha256sum "$SLOWDNS_BIN" | awk '{print $1}')" == "$SLOWDNS_BINARY_SHA256" ]]; then
+                    green "Binary dan proses SlowDNS diperbarui. Backup: $backup"
+                    return 0
+                fi
+            fi
+        fi
+    fi
+    red 'Update binary SlowDNS gagal; menjalankan rollback.'
+    if [[ "$was_active" == 1 ]] && ! systemctl stop slowdns.service; then
+        red "Rollback tertahan: layanan gagal dihentikan. Backup: $backup"
+        return 1
+    fi
+    rm -f "$tmp"
+    tmp=$(mktemp "${SLOWDNS_BIN}.rollback.XXXXXX") || return 1
+    if ! cp -p -- "$backup" "$tmp" || ! mv -f -- "$tmp" "$SLOWDNS_BIN"; then
+        rm -f "$tmp"
+        red "Rollback binary gagal. Pulihkan backup: $backup"
+        return 1
+    fi
+    if [[ "$was_active" == 1 ]]; then
+        if ! systemctl start slowdns.service || ! systemctl is-active --quiet slowdns.service; then
+            red "Binary lama dipulihkan tetapi layanan gagal aktif. Periksa journalctl -u slowdns.service; backup: $backup"
+            return 1
+        fi
+    fi
+    red "Rollback selesai; binary lama dipulihkan. Backup: $backup"
+    return 1
 }
 
 migrate_keys() {
@@ -510,6 +608,7 @@ disable|off) disable_slowdns ;;
 status|info) status ;;
 sync) sync_slowdns ;;
 sync-watchdog) sync_watchdog ;;
+update-binary) update_binary ;;
 menu) menu ;;
-*) echo "Usage: $0 {enable|disable|status|sync|sync-watchdog|menu}" >&2; exit 2 ;;
+*) echo "Usage: $0 {enable|disable|status|sync|sync-watchdog|update-binary|menu}" >&2; exit 2 ;;
 esac

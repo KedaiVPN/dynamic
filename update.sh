@@ -268,14 +268,31 @@ update_local_script "netf.sh" "/usr/bin/netf" || true
 update_local_script "bbr.sh" "/usr/bin/bbr" || true
 update_local_script "factory-reset.sh" "/usr/local/bin/factory-reset.sh" || true
 update_local_script "update.sh" "/usr/bin/update" || true
-update_local_script "slowdns.sh" "/usr/bin/slowdns" || true
+
+update_slowdns_runtime() {
+    local manager
+    manager=$(mktemp /usr/bin/.slowdns-manager.XXXXXX) || return 1
+    if ! download_with_retry "${REPO}/slowdns.sh?v=$(date +%s)" "$manager" || \
+        ! bash -n "$manager" || ! grep -Fq 'update-binary) update_binary ;;' "$manager"; then
+        rm -f "$manager"
+        echo -e "[ ${RED}ERROR${NC} ] Manager SlowDNS terbaru gagal divalidasi; update binary dibatalkan."
+        return 1
+    fi
+    if ! chmod 755 "$manager" || ! mv -f "$manager" /usr/bin/slowdns; then
+        rm -f "$manager"
+        return 1
+    fi
+    SLOWDNS_BINARY_URL="${REPO}/slowdns-linux-amd64?v=$(date +%s)" /usr/bin/slowdns update-binary
+}
+update_slowdns_runtime || exit 1
+
 update_local_script "add-slowdns.sh" "/usr/bin/add-slowdns" || true
 update_local_script "trial-slowdns.sh" "/usr/bin/trial-slowdns" || true
 update_local_script "del-slowdns.sh" "/usr/bin/del-slowdns" || true
 update_local_script "renew-slowdns.sh" "/usr/bin/renew-slowdns" || exit 1
 
-# Update only the manager and metadata reader. SlowDNS remains opt-in: users
-# activate or migrate it explicitly from menu SSH → SLOWDNS.
+# Runtime updates preserve keys, IPv4 settings and inactive service state.
+# Installing or enabling SlowDNS remains opt-in from menu SSH → SLOWDNS.
 update_library_script "slowdns-config.sh" "/usr/lib/slowdns-config.sh" || true
 update_library_script "xray-paths.sh" "/usr/lib/xray-paths.sh" || true
 update_library_script "xray-account-detail.sh" "/usr/lib/xray-account-detail.sh" || true
