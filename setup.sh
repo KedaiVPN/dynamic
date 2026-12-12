@@ -22,7 +22,7 @@ function verify_license() {
         exit 1
     fi
 
-    local VERCEL_API_URL="https://licence-manager-nu.vercel.app"
+    local VERCEL_API_URL="https://license.kedaissh.com"
 
     local sync_response
     sync_response=$(curl -fsSL --retry 3 --max-time 15 "${VERCEL_API_URL}/api/check/tunneling?ip=${SERVER_IP}" 2>/dev/null || echo "")

@@ -3,7 +3,7 @@
 # --- SINKRONISASI LISENSI AWAL (BOOT/RESTART) ---
 # Fungsi ini dipanggil saat VPS restart untuk memastikan status lisensi sinkron dengan Vercel Webhook
 # sebelum webhook sempat mengirimkan update.
-VERCEL_API_URL="https://licence-manager-nu.vercel.app"
+VERCEL_API_URL="https://license.kedaissh.com"
 VPS_IP=$(curl -sS ipv4.icanhazip.com)
 
 if [ -n "$VPS_IP" ]; then
