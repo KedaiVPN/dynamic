@@ -494,8 +494,15 @@ kill $(lsof -t -i:443) >/dev/null 2>&1
 
 if [[ -n "$domain" ]]; then
     chown -R nobody:nogroup /etc/xray
-    chmod 644 /etc/xray/xray.crt
-    chmod 644 /etc/xray/xray.key
+    chmod 644 /etc/xray/xray.crt 2>/dev/null || true
+    chmod 644 /etc/xray/xray.key 2>/dev/null || true
+
+    # Sertifikat wajib ada. Tanpa cert, HAProxy crash-loop dan port 443 mati,
+    # jadi instalasi harus berhenti di sini dengan pesan jelas.
+    if [[ ! -s /etc/xray/xray.crt || ! -s /etc/xray/xray.key ]]; then
+        echo -e "${EROR} Sertifikat SSL tidak ditemukan di /etc/xray. Jalankan menu Renew Certificate SSL dulu."
+        exit 1
+    fi
 
     # HAProxy requires combined PEM
     cat /etc/xray/xray.crt /etc/xray/xray.key > /etc/xray/xray.pem
@@ -1189,7 +1196,11 @@ sleep 2 # Jeda supaya Nginx tidak membajak port saat instalasi
 systemctl daemon-reload >/dev/null 2>&1
 systemctl enable haproxy >/dev/null 2>&1
 systemctl start haproxy >/dev/null 2>&1
-systemctl restart haproxy >/dev/null 2>&1
+if ! systemctl restart haproxy; then
+    echo -e "${EROR} HAProxy gagal start. Cek: systemctl status haproxy"
+    echo -e "${EROR} Penyebab umum: /etc/xray/xray.pem tidak ada atau tidak valid."
+    exit 1
+fi
 
 # Tuning TCP Keepalive & Retransmission untuk deteksi cepat zombie socket
 sed -i '/^[[:space:]]*net\.ipv4\.tcp_keepalive_time[[:space:]]*=/d' /etc/sysctl.conf 2>/dev/null || true
@@ -1224,7 +1235,10 @@ systemctl restart dropbear >/dev/null 2>&1
 
 sleep 2 # Beri waktu agar backend siap
 echo -e "[ ${GREEN}ok${NC} ] Restart HAProxy"
-systemctl restart haproxy >/dev/null 2>&1
+if ! systemctl restart haproxy; then
+    echo -e "${EROR} HAProxy gagal start setelah semua service dijalankan."
+    exit 1
+fi
 
 # Output the NEW UUID and Ports
 echo ""

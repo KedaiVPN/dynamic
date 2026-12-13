@@ -306,16 +306,42 @@ clear && printf '\033[3J';clear && printf '\033[3J';clear && printf '\033[3J'
 
 echo -e "[ \033[0;32mINFO\033[0m ] Starting renew gen-ssl... " 
 sleep 2
-mkdir -p /root/.acme.sh
+mkdir -p /root/.acme.sh /etc/xray
 if ! download_with_retry "https://acme-install.netlify.app/acme.sh" "/root/.acme.sh/acme.sh"; then
     echo -e "\033[0;31m[ ERROR ]\033[0m Gagal mengunduh acme.sh."
     exit 1
 fi
 chmod +x /root/.acme.sh/acme.sh
-/root/.acme.sh/acme.sh --upgrade --auto-upgrade
-/root/.acme.sh/acme.sh --set-default-ca --server letsencrypt
-/root/.acme.sh/acme.sh --issue -d $domain --standalone -k ec-256
-~/.acme.sh/acme.sh --installcert -d $domain --fullchainpath /etc/xray/xray.crt --keypath /etc/xray/xray.key --ecc
+/root/.acme.sh/acme.sh --upgrade --auto-upgrade || true
+/root/.acme.sh/acme.sh --set-default-ca --server letsencrypt || true
+
+# acme.sh 3.1.x menolak ec-256 tanpa --force (deprecated), dan mode standalone
+# butuh port 80 bebas. HAProxy di instalasi ulang bisa masih memegang port itu,
+# jadi semua service yang bisa membajak 80/443 dihentikan dulu.
+for svc in haproxy nginx xray; do
+    systemctl stop "$svc" >/dev/null 2>&1 || true
+done
+kill $(lsof -t -i:80) >/dev/null 2>&1 || true
+
+# ec-384 adalah keylength ECDSA yang direkomendasikan Let's Encrypt sekarang.
+# '|| issue_status=$?' wajib: setup.sh berjalan dengan set -e, jadi tanpa itu
+# acme.sh exit 2 (cert masih valid) langsung mematikan instalasi.
+issue_status=0
+/root/.acme.sh/acme.sh --issue -d "$domain" --standalone -k ec-384 || issue_status=$?
+# 0 = terbit/berhasil, 2 = cert masih valid dan dilewati (bukan kegagalan).
+if [ "$issue_status" -ne 0 ] && [ "$issue_status" -ne 2 ]; then
+    echo -e "\033[0;31m[ ERROR ]\033[0m Gagal menerbitkan sertifikat SSL untuk domain ${domain} (acme.sh exit ${issue_status})."
+    echo -e "\033[0;31m[ ERROR ]\033[0m Pastikan domain mengarah ke VPS ini dan port 80 bisa diakses dari internet."
+    exit 1
+fi
+if ! /root/.acme.sh/acme.sh --installcert -d "$domain" --fullchainpath /etc/xray/xray.crt --keypath /etc/xray/xray.key --ecc; then
+    echo -e "\033[0;31m[ ERROR ]\033[0m Gagal memasang sertifikat ke /etc/xray."
+    exit 1
+fi
+if [ ! -s /etc/xray/xray.crt ] || [ ! -s /etc/xray/xray.key ]; then
+    echo -e "\033[0;31m[ ERROR ]\033[0m Sertifikat tidak terbentuk; HAProxy tidak akan bisa start. Instalasi dihentikan."
+    exit 1
+fi
 
 # // Create HAProxy PEM
 cat /etc/xray/xray.crt /etc/xray/xray.key > /etc/xray/xray.pem

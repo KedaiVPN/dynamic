@@ -184,13 +184,35 @@ sleep 2
 echo -e "[ ${green}INFO${NC} ] Processing to stop $Cek " 
 sleep 1
 fi
-echo -e "[ ${green}INFO${NC} ] Starting renew gen-ssl... " 
+echo -e "[ ${green}INFO${NC} ] Starting renew gen-ssl... "
 sleep 2
-/root/.acme.sh/acme.sh --upgrade
-/root/.acme.sh/acme.sh --upgrade --auto-upgrade
-/root/.acme.sh/acme.sh --set-default-ca --server letsencrypt
-/root/.acme.sh/acme.sh --issue -d $domain --standalone -k ec-256
-~/.acme.sh/acme.sh --installcert -d $domain --fullchainpath /etc/xray/xray.crt --keypath /etc/xray/xray.key --ecc
+mkdir -p /etc/xray
+/root/.acme.sh/acme.sh --upgrade || true
+/root/.acme.sh/acme.sh --upgrade --auto-upgrade || true
+/root/.acme.sh/acme.sh --set-default-ca --server letsencrypt || true
+# ec-384: keylength ECDSA yang direkomendasikan Let's Encrypt; ec-256 ditolak acme.sh 3.1.x tanpa --force.
+/root/.acme.sh/acme.sh --issue -d "$domain" --standalone -k ec-384
+issue_status=$?
+# 0 = terbit/berhasil, 2 = cert masih valid dan dilewati (bukan kegagalan).
+if [ "$issue_status" -ne 0 ] && [ "$issue_status" -ne 2 ]; then
+    echo -e "[ ${red}ERROR${NC} ] Gagal menerbitkan sertifikat untuk ${domain} (acme.sh exit ${issue_status})."
+    echo -e "[ ${red}ERROR${NC} ] Cek DNS domain mengarah ke VPS ini dan port 80 terbuka."
+    read -n 1 -s -r -p "Press any key to back on menu"
+    menu
+    return 1
+fi
+if ! /root/.acme.sh/acme.sh --installcert -d "$domain" --fullchainpath /etc/xray/xray.crt --keypath /etc/xray/xray.key --ecc; then
+    echo -e "[ ${red}ERROR${NC} ] Gagal memasang sertifikat ke /etc/xray."
+    read -n 1 -s -r -p "Press any key to back on menu"
+    menu
+    return 1
+fi
+if [ ! -s /etc/xray/xray.crt ] || [ ! -s /etc/xray/xray.key ]; then
+    echo -e "[ ${red}ERROR${NC} ] Sertifikat tidak terbentuk; HAProxy tidak bisa start."
+    read -n 1 -s -r -p "Press any key to back on menu"
+    menu
+    return 1
+fi
 
 cat /etc/xray/xray.crt /etc/xray/xray.key > /etc/xray/xray.pem
 chmod 644 /etc/xray/xray.pem
@@ -205,7 +227,12 @@ if [ -f /usr/bin/slowdns ] && systemctl is-active --quiet slowdns.service 2>/dev
 fi
 systemctl start nginx
 systemctl start xray
-systemctl restart haproxy
+if ! systemctl restart haproxy; then
+    echo -e "[ ${red}ERROR${NC} ] HAProxy gagal start. Cek: systemctl status haproxy"
+    read -n 1 -s -r -p "Press any key to back on menu"
+    menu
+    return 1
+fi
 echo -e "[ ${green}INFO${NC} ] All finished... " 
 sleep 0.5
 echo ""
