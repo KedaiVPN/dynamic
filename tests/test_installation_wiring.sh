@@ -31,6 +31,9 @@ assert_contains setup.sh 'download_or_copy "add-slowdns.sh" "/usr/bin/add-slowdn
 assert_contains setup.sh 'download_or_copy "trial-slowdns.sh" "/usr/bin/trial-slowdns"'
 assert_contains setup.sh 'download_or_copy "del-slowdns.sh" "/usr/bin/del-slowdns"'
 assert_contains setup.sh 'download_or_copy "slowdns-config.sh" "/usr/lib/slowdns-config.sh"'
+assert_contains setup.sh 'download_or_copy "backup.sh" "/usr/bin/backup"'
+assert_contains setup.sh 'api-auto-auth.sh'
+assert_contains install-api.sh '"api-auto-auth.sh"'
 
 if grep -nE '(/usr/bin/slowdns|slowdns)[[:space:]]+(enable|on)' "$ROOT/setup.sh" >/dev/null; then
     echo 'FAIL: fresh installation must not auto-enable SlowDNS' >&2

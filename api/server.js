@@ -4,33 +4,46 @@ const { exec } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
+const crypto = require('crypto');
+
 const app = express();
 const PORT = 5888;
 const SCRIPT_DIR = '/usr/local/bin/api-modules';
+const AUTH_FILE = '/etc/nevermore-api/auth.key';
+// Marker written by the License Manager installer: only then is the licence
+// callback required to authenticate. Old servers without it keep working.
+const AUTH_REQUIRED_FILE = '/etc/nevermore-api/auth-required';
 
 app.use(cors());
 app.use(express.json());
 
-// Auth middleware: optional for /callback/licence (webhook from License Manager),
-// required for all other API endpoints (create/delete/renew SSH, VMess, VLess, Trojan, etc.)
+// Constant-time compare so a wrong key cannot be guessed byte by byte.
+const safeEqual = (given, expected) => {
+    const a = Buffer.from(String(given));
+    const b = Buffer.from(String(expected));
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+};
+
+// Auth middleware: licence callback is optional on old servers, required once
+// the installer writes auth-required. Every other API route always requires it.
 const requireAuth = (req, res, next) => {
-    // Webhook endpoint is public — License Manager sends without auth key
-    if (req.path.startsWith('/callback/licence')) {
+    const isCallback = req.path.startsWith('/callback/licence');
+    const authKey = req.get('x-license-auth') || req.query.auth;
+
+    if (isCallback && !fs.existsSync(AUTH_REQUIRED_FILE)) {
         return next();
     }
 
-    const authKey = req.query.auth;
     if (!authKey) {
         return res.status(401).json({ status: 'error', message: 'Missing auth parameter' });
     }
 
-    const AUTH_FILE = '/etc/nevermore-api/auth.key';
     try {
         if (!fs.existsSync(AUTH_FILE)) {
             return res.status(500).json({ status: 'error', message: 'Auth key not configured on server' });
         }
         const serverKey = fs.readFileSync(AUTH_FILE, 'utf8').trim();
-        if (authKey !== serverKey) {
+        if (!safeEqual(authKey, serverKey)) {
             return res.status(403).json({ status: 'error', message: 'Invalid auth key' });
         }
         next();

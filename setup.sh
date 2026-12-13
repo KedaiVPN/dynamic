@@ -630,6 +630,8 @@ download_or_copy "update.sh" "/usr/bin/update"
 download_or_copy "dns.sh" "/usr/bin/dns"
 download_or_copy "netf.sh" "/usr/bin/netf"
 download_or_copy "bbr.sh" "/usr/bin/bbr"
+download_or_copy "backup.sh" "/usr/bin/backup"
+chmod +x /usr/bin/backup
 
 download_or_copy "factory-reset.sh" "/usr/local/bin/factory-reset.sh"
 chmod +x /usr/local/bin/factory-reset.sh
@@ -869,6 +871,20 @@ fi
 
 rm -fr /root/weleh.sh 
 rm -fr /root/vnstat.sh 
+
+# // Auto provisioning saat instalasi dari License Manager.
+# Chat id dan bot token dikirim License Manager; nilai sensitif tidak pernah
+# masuk ke log instalasi karena modul hanya mencetak status singkat.
+if [[ -n "$AUTO_INSTALL" && -n "$TELE_ID" && -n "$BOT_TOKEN" ]]; then
+    echo -e "\033[0;32m[INFO]\033[0m Menyiapkan bot Telegram, auth key, dan auto backup..."
+    if [[ -x /usr/local/bin/api-modules/api-auto-auth.sh ]]; then
+        BOT_TOKEN="$BOT_TOKEN" TELE_ID="$TELE_ID" KEY_TOKEN="$KEY_TOKEN" \
+        APP_BASE_URL="$APP_BASE_URL" JOB_ID="$JOB_ID" BACKUP_INTERVAL_HOURS=12 \
+            /usr/local/bin/api-modules/api-auto-auth.sh || echo -e "\033[0;33m[WARN]\033[0m Auto auth gagal, lanjut instalasi."
+    else
+        echo -e "\033[0;33m[WARN]\033[0m api-auto-auth.sh tidak ditemukan, lewati auto auth."
+    fi
+fi
 rm -fr /root/ssh-vpn.sh
 rm -fr /root/udp-custom.sh
 rm -fr /root/ins-xray.sh

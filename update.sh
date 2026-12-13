@@ -1385,6 +1385,7 @@ update_api_module() {
 # Update API Bot Manager & Auth Gen Modules
 update_api_module "api-bot-manager.sh" "Setup Telegram Bot"
 update_api_module "api-auth-gen.sh" "Generate API Auth Key"
+update_api_module "api-auto-auth.sh" "Auto Auth Setup"
 update_api_module "api-status-notif.sh" "Notif Status Account"
 
 # Update API Create Module
