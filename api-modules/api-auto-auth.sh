@@ -80,12 +80,28 @@ domain=$(cat /etc/xray/domain 2>/dev/null || hostname)
 
 if [[ -n "$KEY_TOKEN" && -n "$APP_BASE_URL" && "$JOB_ID" =~ ^[0-9]+$ ]]; then
     body=$(printf '{"job_id":%s,"auth_key":"%s"}' "$JOB_ID" "$key")
-    code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 \
-        -X POST "${APP_BASE_URL%/}/api/daemon/install-key" \
-        -H "Authorization: Bearer $KEY_TOKEN" \
-        -H 'Content-Type: application/json' \
-        --data "$body" 2>/dev/null) || code=000
-    if [[ "$code" == "200" ]]; then
+    # Retry dengan backoff: callback bisa gagal sesaat (DNS, TLS, restart web).
+    attempt=0
+    max_attempts=4
+    code=000
+    while (( attempt < max_attempts )); do
+        attempt=$((attempt + 1))
+        code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 \
+            --retry 0 \
+            -X POST "${APP_BASE_URL%/}/api/daemon/install-key" \
+            -H "Authorization: Bearer $KEY_TOKEN" \
+            -H 'Content-Type: application/json' \
+            --data "$body" 2>/dev/null) || code=000
+        # 2xx = sukses; 4xx = permanen (token salah/kedaluwarsa), tidak diulang.
+        if [[ "$code" =~ ^2[0-9][0-9]$ ]] || [[ "$code" =~ ^4[0-9][0-9]$ ]]; then
+            break
+        fi
+        if (( attempt < max_attempts )); then
+            log "${BIYellow}[ WARN ] Callback auth key gagal (HTTP $code), coba lagi ($attempt/$max_attempts)...${NC}"
+            sleep $(( attempt * 3 ))
+        fi
+    done
+    if [[ "$code" =~ ^2[0-9][0-9]$ ]]; then
         log "${BIGreen}[ OK ] Auth key tersimpan di License Manager.${NC}"
     else
         log "${BIRed}[ ERROR ] Gagal menyimpan auth key ke License Manager (HTTP $code).${NC}"
