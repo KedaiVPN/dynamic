@@ -25,6 +25,7 @@ for script in ins-xray.sh update.sh; do
     assert_contains "$ROOT/$script" 'proxy_pass http://127.0.0.1:5888/callback/licence;' "$script: proxies to API backend"
     assert_count "$ROOT/$script" 'location = /callback/licence {' 2 "$script: HTTP/1.1 and HTTP/2 listeners"
     assert_contains "$ROOT/$script" 'location ^~ /vps-api/ {' "$script: account API TLS location"
+    assert_count "$ROOT/$script" 'location ^~ /vps-api/ {' 2 "$script: account API on both listeners"
     assert_contains "$ROOT/$script" 'proxy_pass http://127.0.0.1:5888/;' "$script: account API proxies to backend"
     assert_contains "$ROOT/$script" 'X-License-Auth \$http_x_license_auth' "$script: forwards auth header"
 done

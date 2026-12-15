@@ -973,7 +973,20 @@ server {
         proxy_send_timeout 15s;
     }
 
-    location ^~ /api/monitoring/stream {
+        # Website account API (create, trial, renew, delete, status) over TLS.
+    # The key travels in X-License-Auth; nothing sensitive appears in the URL.
+    location ^~ /vps-api/ {
+        proxy_pass http://127.0.0.1:5888/;
+        proxy_http_version 1.1;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$client_real_ip;
+        proxy_set_header X-Forwarded-For \$client_real_ip;
+        proxy_set_header X-License-Auth \$http_x_license_auth;
+        proxy_read_timeout 60s;
+        proxy_send_timeout 60s;
+    }
+
+location ^~ /api/monitoring/stream {
         proxy_pass http://127.0.0.1:5890/api/monitoring/stream;
         proxy_http_version 1.1;
         proxy_set_header Connection "";
