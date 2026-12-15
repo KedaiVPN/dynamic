@@ -836,6 +836,18 @@ server {
 
     root /home/vps/public_html;
 
+    # License Manager webhook. HAProxy terminates TLS on 443 and forwards
+    # HTTP/1.1 here, so the secret and payload never cross the internet in clear.
+    location = /callback/licence {
+        proxy_pass http://127.0.0.1:5888/callback/licence;
+        proxy_http_version 1.1;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$client_real_ip;
+        proxy_set_header X-Forwarded-For \$client_real_ip;
+        proxy_read_timeout 15s;
+        proxy_send_timeout 15s;
+    }
+
     location / {
         proxy_redirect off;
         proxy_pass http://127.0.0.1:10015;
@@ -938,6 +950,16 @@ server {
     real_ip_header proxy_protocol;
 
     # gRPC Locations
+    location = /callback/licence {
+        proxy_pass http://127.0.0.1:5888/callback/licence;
+        proxy_http_version 1.1;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$client_real_ip;
+        proxy_set_header X-Forwarded-For \$client_real_ip;
+        proxy_read_timeout 15s;
+        proxy_send_timeout 15s;
+    }
+
     location ^~ /api/monitoring/stream {
         proxy_pass http://127.0.0.1:5890/api/monitoring/stream;
         proxy_http_version 1.1;

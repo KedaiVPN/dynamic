@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 
 const crypto = require('crypto');
+const net = require('net');
 
 const app = express();
 const PORT = 5888;
@@ -260,6 +261,15 @@ app.get('/deletetrojan', (req, res) => handleXrayDelete('trojan', req, res));
 app.get('/trialtrojan', (req, res) => handleXrayTrial('trojan', req, res));
 app.get('/statustrojan', (req, res) => handleXrayStatus('trojan', req, res));
 
-app.listen(PORT, () => {
-    console.log(`API Server running on port ${PORT}`);
+// Once auth is enforced the HTTPS route (Nginx) is in place, so the plaintext
+// port no longer needs a public listener: bind loopback only. Servers without
+// the marker keep the old public port so older Licence Manager releases and
+// direct API clients keep working.
+const overrideHost = process.env.API_LISTEN_HOST;
+const bindHost = overrideHost && net.isIP(overrideHost)
+    ? overrideHost
+    : (fs.existsSync(AUTH_REQUIRED_FILE) ? '127.0.0.1' : '0.0.0.0');
+
+app.listen(PORT, bindHost, () => {
+    console.log(`API Server running on ${bindHost}:${PORT}`);
 });
