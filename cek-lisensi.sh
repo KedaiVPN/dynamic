@@ -9,14 +9,13 @@ LOCKED_SERVICES="xray stunnel4 dropbear ws-stunnel ws-dropbear slowdns udp-custo
 LOCK_STATE="/etc/xray/license_lock_state"
 # Label of this script in License Manager; /api/check/<label> must match the row.
 LICENSE_API_URL="https://license.kedaissh.com"
-# Two labels exist in License Manager (zivpn, tunneling) and both return the
-# same "valid":false body when the label does not match, so a single guess
-# would lock a paying node registered under the other one. Both are asked and
-# "invalid" is only concluded when both answered without a transport error.
-LICENSE_LABELS="tunneling zivpn"
+# Script Dynamic is registered under "tunneling" only (setup.sh verifies with the
+# same label). Do not ask any other label here.
+LICENSE_LABEL="tunneling"
 
-# Ask one label. Prints "valid"/"invalid" plus the payload lines; returns 2 on
-# transport/parse failure so the caller can tell "no answer" from "not found".
+# Ask the licence endpoint. Prints "valid"/"invalid" plus the payload lines;
+# returns 2 on transport/parse failure so the caller can tell "no answer" from
+# "not found".
 function query_license_api() {
     local ip=$1 label=$2 response
     response=$(curl -fsS --max-time 15 --retry 2 \
@@ -43,31 +42,30 @@ PY
 # Any transport or parse failure leaves the local files untouched: a License
 # Manager outage must never lock a paying node by mistake.
 function sync_license() {
-    local ip parsed label verdict client expired saw_answer=0
+    local ip parsed verdict client expired
 
     ip=$(curl -fsS --max-time 10 https://ipv4.icanhazip.com 2>/dev/null || \
          curl -fsS --max-time 10 https://api.ipify.org 2>/dev/null || true)
     ip=$(printf '%s' "$ip" | tr -d ' \r\n')
     [ -n "$ip" ] || return 1
 
-    for label in $LICENSE_LABELS; do
-        parsed=$(query_license_api "$ip" "$label") || continue
-        saw_answer=1
-        verdict=$(printf '%s\n' "$parsed" | sed -n '1p')
-        if [ "$verdict" == "valid" ]; then
-            client=$(printf '%s\n' "$parsed" | sed -n '2p')
-            expired=$(printf '%s\n' "$parsed" | sed -n '3p')
-            [ -n "$client" ] && [ -n "$expired" ] || continue
-            date -d "$expired" >/dev/null 2>&1 || continue
-            mkdir -p /etc/xray
-            echo "$client" > /etc/xray/license_client
-            echo "$expired" > /etc/xray/license_exp
-            return 0
-        fi
-    done
+    # No answer from the API: keep whatever licence the node already has.
+    parsed=$(query_license_api "$ip" "$LICENSE_LABEL") || return 1
 
-    # Both labels answered and neither knows this IP: removed or banned row.
-    if [ "$saw_answer" -eq 1 ]; then
+    verdict=$(printf '%s\n' "$parsed" | sed -n '1p')
+    if [ "$verdict" == "valid" ]; then
+        client=$(printf '%s\n' "$parsed" | sed -n '2p')
+        expired=$(printf '%s\n' "$parsed" | sed -n '3p')
+        [ -n "$client" ] && [ -n "$expired" ] || return 1
+        date -d "$expired" >/dev/null 2>&1 || return 1
+        mkdir -p /etc/xray
+        echo "$client" > /etc/xray/license_client
+        echo "$expired" > /etc/xray/license_exp
+        return 0
+    fi
+
+    # Answered and the row is not valid for this label: removed or banned.
+    if [ "$verdict" == "invalid" ]; then
         mkdir -p /etc/xray
         echo "Banned" > /etc/xray/license_client
         echo "2000-01-01" > /etc/xray/license_exp

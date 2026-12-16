@@ -42,6 +42,7 @@ for arg in "$@"; do
     *api/check/*)
       label="${arg##*/api/check/}"
       label="${label%%\?*}"
+      printf '%s\n' "$arg" >> "$API_DIR/requests"
       body_file="$API_DIR/$label"
       [ -f "$body_file" ] || body_file="$API_DIR/default"
       cat "$body_file"
@@ -55,15 +56,7 @@ CURL
     chmod 755 "$SBX/bin/systemctl" "$SBX/bin/curl" "$SBX/bin/wall"
     mkdir -p "$SBX/api"
     printf '%s' "$api_exit" > "$SBX/api/exit"
-    case "$api_body" in
-        zivpn:*|tunneling:*)
-            printf '%s' "${api_body#*:}" > "$SBX/api/${api_body%%:*}"
-            printf '%s' '{"valid":false,"message":"License not found"}' > "$SBX/api/default"
-            ;;
-        *)
-            printf '%s' "$api_body" > "$SBX/api/default"
-            ;;
-    esac
+    printf '%s' "$api_body" > "$SBX/api/default"
     export API_DIR="$SBX/api"
 
     sed -e "s#^LOCK_STATE=.*#LOCK_STATE=\"$SBX/etc/xray/license_lock_state\"#" \
@@ -130,19 +123,19 @@ rm -f "$SBX/cron.d/licence-sync"
 run --check-only >/dev/null
 [ -f "$SBX/cron.d/licence-sync" ] && fail "--check-only wrote the cron" || pass "--check-only does not write the cron"
 
-# 7. A row registered under the other label (zivpn) must not lock the node.
-make_sandbox 'zivpn:{"valid":true,"client_name":"NODE-Z","expired_date":"2097-06-30"}'
+# 7. Only the tunneling label is ever requested; no other label is probed.
+make_sandbox '{"valid":true,"client_name":"NODE-T","expired_date":"2097-06-30"}'
+: > "$SBX/api/requests"
 run --sync >/dev/null
-[ "$(cat "$SBX/etc/xray/license_exp")" = "2097-06-30" ] \
-    && pass "zivpn-labelled row is found and applied" || fail "zivpn row missed: $(cat "$SBX/etc/xray/license_exp")"
-[ -f "$SBX/state/xray.active" ] && pass "zivpn row leaves services running" || fail "zivpn row locked the node"
-
-# 8. A label mismatch that answers "not found" for both must not lock because
-#    one of the two lookups failed at transport level.
-make_sandbox '{"valid":false,"message":"License not found"}' 22
-run --sync >/dev/null
-[ "$(cat "$SBX/etc/xray/license_exp")" = "2099-01-01" ] \
-    && pass "no transport answer leaves local licence untouched" || fail "transport failure rewrote expiry"
+if [ -f "$SBX/api/requests" ] && [ -s "$SBX/api/requests" ]; then
+    if grep -q 'api/check/zivpn' "$SBX/api/requests"; then
+        fail "zivpn label was requested"
+    else
+        pass "only the tunneling label is requested"
+    fi
+else
+    fail "no api request was recorded"
+fi
 
 rm -rf "$SBX"
 exit $((FAIL > 0))
