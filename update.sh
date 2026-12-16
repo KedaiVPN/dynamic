@@ -240,13 +240,13 @@ update_local_script "menu4.sh" "/usr/bin/menu" || true
 update_local_script "custom-path.sh" "/usr/bin/custom-path" || true
 
 # Refresh all other account creators, menus, and utilities so branding & URLs are fully synced
-update_local_script "add-trgo.sh" "/usr/bin/add-trgo" || true
+# Remove legacy orphan Trojan-Go scripts from older installs (Trojan GO links use Xray trojan-ws)
+rm -f /usr/bin/add-trgo /usr/bin/menu-trgo
 update_local_script "add-ssws.sh" "/usr/bin/add-ssws" || true
 update_local_script "add-socks.sh" "/usr/bin/add-socks" || true
 update_local_script "usernew.sh" "/usr/bin/usernew" || true
 update_local_script "menu-ss.sh" "/usr/bin/menu-ss" || true
 update_local_script "menu-socks.sh" "/usr/bin/menu-socks" || true
-update_local_script "menu-trgo.sh" "/usr/bin/menu-trgo" || true
 update_local_script "autoreboot.sh" "/usr/bin/autoreboot" || true
 update_local_script "restart.sh" "/usr/bin/restart" || true
 update_local_script "clearlog.sh" "/usr/bin/clearlog" || true

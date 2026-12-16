@@ -613,7 +613,7 @@ download_or_copy "add-ssws.sh" "/usr/bin/add-ssws"
 download_or_copy "add-socks.sh" "/usr/bin/add-socks"
 download_or_copy "add-vless.sh" "/usr/bin/add-vless"
 download_or_copy "add-tr.sh" "/usr/bin/add-tr"
-download_or_copy "add-trgo.sh" "/usr/bin/add-trgo"
+# Orphan add-trgo.sh/menu-trgo.sh were removed; Trojan GO links share Xray's trojan-ws inbound.
 download_or_copy "autoreboot.sh" "/usr/bin/autoreboot"
 download_or_copy "restart.sh" "/usr/bin/restart"
 download_or_copy "tendang.sh" "/usr/bin/tendang"
@@ -632,7 +632,6 @@ download_or_copy "menu-vmess.sh" "/usr/bin/menu-vmess"
 download_or_copy "menu-socks.sh" "/usr/bin/menu-socks"
 download_or_copy "menu-ss.sh" "/usr/bin/menu-ss"
 download_or_copy "menu-trojan.sh" "/usr/bin/menu-trojan"
-download_or_copy "menu-trgo.sh" "/usr/bin/menu-trgo"
 download_or_copy "menu-ssh.sh" "/usr/bin/menu-ssh"
 # bckpbot.sh has no source file in this repository; do not request it.
 download_or_copy "usernew.sh" "/usr/bin/usernew"
@@ -673,7 +672,6 @@ chmod +x /usr/bin/add-ssws
 chmod +x /usr/bin/add-socks
 chmod +x /usr/bin/add-vless
 chmod +x /usr/bin/add-tr
-chmod +x /usr/bin/add-trgo
 chmod +x /usr/bin/custom-path
 chmod +x /usr/bin/slowdns
 chmod +x /usr/bin/add-slowdns
@@ -706,7 +704,6 @@ chmod +x /usr/bin/menu-vmess
 chmod +x /usr/bin/menu-ss
 chmod +x /usr/bin/menu-socks
 chmod +x /usr/bin/menu-trojan
-chmod +x /usr/bin/menu-trgo
 chmod +x /usr/bin/menu-ssh
 chmod +x /usr/bin/menu
 chmod +x /usr/bin/wbm
