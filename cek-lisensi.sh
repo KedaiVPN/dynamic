@@ -7,6 +7,90 @@ LOCKED_SERVICES="xray stunnel4 dropbear ws-stunnel ws-dropbear slowdns udp-custo
 # Snapshot of the services that were running when the lock landed. Unlock
 # restores exactly that set, so a service the admin had left off stays off.
 LOCK_STATE="/etc/xray/license_lock_state"
+# Label of this script in License Manager; /api/check/<label> must match the row.
+LICENSE_API_URL="https://license.kedaissh.com"
+# Two labels exist in License Manager (zivpn, tunneling) and both return the
+# same "valid":false body when the label does not match, so a single guess
+# would lock a paying node registered under the other one. Both are asked and
+# "invalid" is only concluded when both answered without a transport error.
+LICENSE_LABELS="tunneling zivpn"
+
+# Ask one label. Prints "valid"/"invalid" plus the payload lines; returns 2 on
+# transport/parse failure so the caller can tell "no answer" from "not found".
+function query_license_api() {
+    local ip=$1 label=$2 response
+    response=$(curl -fsS --max-time 15 --retry 2 \
+        "${LICENSE_API_URL}/api/check/${label}?ip=${ip}" 2>/dev/null) || return 2
+    [ -n "$response" ] || return 2
+    python3 - "$response" <<'PY' 2>/dev/null || return 2
+import json, sys
+try:
+    data = json.loads(sys.argv[1])
+except Exception:
+    sys.exit(1)
+if data.get("valid") is True:
+    print("valid")
+    print(data.get("client_name") or "")
+    print(data.get("expired_date") or "")
+elif data.get("valid") is False:
+    print("invalid")
+else:
+    sys.exit(1)
+PY
+}
+
+# Pull the licence row from License Manager and mirror it into the local files.
+# Any transport or parse failure leaves the local files untouched: a License
+# Manager outage must never lock a paying node by mistake.
+function sync_license() {
+    local ip parsed label verdict client expired saw_answer=0
+
+    ip=$(curl -fsS --max-time 10 https://ipv4.icanhazip.com 2>/dev/null || \
+         curl -fsS --max-time 10 https://api.ipify.org 2>/dev/null || true)
+    ip=$(printf '%s' "$ip" | tr -d ' \r\n')
+    [ -n "$ip" ] || return 1
+
+    for label in $LICENSE_LABELS; do
+        parsed=$(query_license_api "$ip" "$label") || continue
+        saw_answer=1
+        verdict=$(printf '%s\n' "$parsed" | sed -n '1p')
+        if [ "$verdict" == "valid" ]; then
+            client=$(printf '%s\n' "$parsed" | sed -n '2p')
+            expired=$(printf '%s\n' "$parsed" | sed -n '3p')
+            [ -n "$client" ] && [ -n "$expired" ] || continue
+            date -d "$expired" >/dev/null 2>&1 || continue
+            mkdir -p /etc/xray
+            echo "$client" > /etc/xray/license_client
+            echo "$expired" > /etc/xray/license_exp
+            return 0
+        fi
+    done
+
+    # Both labels answered and neither knows this IP: removed or banned row.
+    if [ "$saw_answer" -eq 1 ]; then
+        mkdir -p /etc/xray
+        echo "Banned" > /etc/xray/license_client
+        echo "2000-01-01" > /etc/xray/license_exp
+        return 0
+    fi
+    return 1
+}
+
+# Hourly pull from License Manager. /etc/cron.d keeps it separate from the
+# /etc/crontab rewrites that the lock state does. Only written when the content
+# differs: the hourly run must not cause a cron reload every time.
+function ensure_sync_cron() {
+    mkdir -p /etc/cron.d || return 0
+    local desired="/etc/cron.d/licence-sync"
+    local body='SHELL=/bin/sh
+PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
+17 * * * * root /usr/local/bin/cek-lisensi --sync'
+    if [ -f "$desired" ] && [ "$(cat "$desired" 2>/dev/null)" == "$body" ]; then
+        return 0
+    fi
+    printf '%s\n' "$body" > "$desired"
+    chmod 644 "$desired" 2>/dev/null || true
+}
 
 function disable_services() {
     local reason=$1
@@ -91,6 +175,17 @@ function enable_services() {
     rm -f "$LOCK_STATE"
 }
 
+# --sync pulls the current row from License Manager before the local check.
+# Transport failures leave the local files as they are, so an outage never
+# locks a node. The hourly cron calls this mode.
+if [ "$1" == "--sync" ]; then
+    sync_license
+fi
+
+if [ "$1" != "--check-only" ]; then
+    ensure_sync_cron
+fi
+
 # Pengecekan hanya menggunakan file lokal (Hybrid Webhook Mode)
 if [ ! -f /etc/xray/license_exp ]; then
     # Jika tidak ada file lisensi sama sekali, anggap belum terdaftar
@@ -119,8 +214,12 @@ fi
 
 # Pastikan cron berjalan 1 kali per hari saja untuk hemat resource,
 # karena webhook akan memicu script ini secara instan saat ada perubahan.
-sed -i '/cek-lisensi/d' /etc/crontab
-echo "10 0 * * * root /usr/local/bin/cek-lisensi" >> /etc/crontab
-systemctl restart cron
+# Hourly --sync hits this path too, so only rewrite when the entry changed.
+if ! grep -qxF "10 0 * * * root /usr/local/bin/cek-lisensi" /etc/crontab 2>/dev/null || \
+   [ "$(grep -c 'cek-lisensi' /etc/crontab 2>/dev/null)" -ne 1 ]; then
+    sed -i '/cek-lisensi/d' /etc/crontab
+    echo "10 0 * * * root /usr/local/bin/cek-lisensi" >> /etc/crontab
+    systemctl restart cron
+fi
 
 exit 0

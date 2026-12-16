@@ -1522,10 +1522,12 @@ echo -e "[ ${GREEN}INFO${NC} ] Script Auto-Kill SSH/Dropbear telah diperbarui."
 
 # The restarts above bring back services a locked VPS had stopped. Re-assert the
 # licence state from /etc/xray/license_exp so the lock survives an update.
+# --sync refreshes the row from License Manager first, so an update also picks
+# up a renewal whose webhook never arrived.
 # A VPS with no licence file at all is left untouched here; the daily cron check
 # owns that state and a freshly installed node must not be locked by update.sh.
 if [ -f /etc/xray/license_exp ] && [ -x /usr/local/bin/cek-lisensi ]; then
-    /usr/local/bin/cek-lisensi >/dev/null 2>&1 || true
+    /usr/local/bin/cek-lisensi --sync >/dev/null 2>&1 || true
 fi
 
 echo -e "[ ${GREEN}INFO${NC} ] Timezone server sekarang: $(date)"

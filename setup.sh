@@ -738,6 +738,15 @@ else
 fi
 chmod +x /usr/local/bin/cek-lisensi
 
+# Hourly licence refresh from License Manager, independent of the lock crontab.
+mkdir -p /etc/cron.d
+cat > /etc/cron.d/licence-sync <<'LICENCE_SYNC'
+SHELL=/bin/sh
+PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
+17 * * * * root /usr/local/bin/cek-lisensi --sync
+LICENCE_SYNC
+chmod 644 /etc/cron.d/licence-sync
+
 # > Setup Crontab
 echo "*/3 * * * * root /usr/local/bin/cek-lisensi" >> /etc/crontab
 echo "0 1 * * * root delete" >> /etc/crontab
