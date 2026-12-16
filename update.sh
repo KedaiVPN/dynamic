@@ -268,6 +268,9 @@ update_local_script "netf.sh" "/usr/bin/netf" || true
 update_local_script "bbr.sh" "/usr/bin/bbr" || true
 update_local_script "factory-reset.sh" "/usr/local/bin/factory-reset.sh" || true
 update_local_script "update.sh" "/usr/bin/update" || true
+# Licence lock script. Kept in the update list so a VPS that runs update.sh
+# receives the release that leaves haproxy, nginx and api-backend running.
+update_local_script "cek-lisensi.sh" "/usr/local/bin/cek-lisensi" || true
 
 update_slowdns_runtime() {
     local manager
@@ -1516,4 +1519,13 @@ done
 echo -e "[ ${GREEN}INFO${NC} ] Update Selesai!"
 echo -e "[ ${GREEN}INFO${NC} ] Menu Footer Layout telah di-update."
 echo -e "[ ${GREEN}INFO${NC} ] Script Auto-Kill SSH/Dropbear telah diperbarui."
+
+# The restarts above bring back services a locked VPS had stopped. Re-assert the
+# licence state from /etc/xray/license_exp so the lock survives an update.
+# A VPS with no licence file at all is left untouched here; the daily cron check
+# owns that state and a freshly installed node must not be locked by update.sh.
+if [ -f /etc/xray/license_exp ] && [ -x /usr/local/bin/cek-lisensi ]; then
+    /usr/local/bin/cek-lisensi >/dev/null 2>&1 || true
+fi
+
 echo -e "[ ${GREEN}INFO${NC} ] Timezone server sekarang: $(date)"

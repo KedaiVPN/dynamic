@@ -1,4 +1,10 @@
 #!/bin/bash
+
+# Customer-facing VPN services that the licence lock stops. The licence
+# webhook must keep reaching this VPS, so haproxy (443 TLS), nginx (loopback
+# 1010/1011) and api-backend are never stopped or disabled here.
+LOCKED_SERVICES="xray stunnel4 dropbear ws-stunnel ws-dropbear slowdns udp-custom badvpn-udpgw@7100 badvpn-udpgw@7200 badvpn-udpgw@7300"
+
 function disable_services() {
     local reason=$1
     local SERVER_IP=$(curl -s https://ipinfo.io/ip/)
@@ -23,20 +29,14 @@ function disable_services() {
     wall "⚠️ VPS BANNED / $reason. SCRIPT LOCKED ⚠️"
 
     # Stop all related services
-    systemctl stop nginx
-    systemctl stop xray
-    systemctl stop stunnel4
-    systemctl stop dropbear
-    systemctl stop ws-stunnel
-    systemctl stop haproxy
+    for svc in $LOCKED_SERVICES; do
+        systemctl stop "$svc" 2>/dev/null
+    done
 
     # Disable them so they don't restart on boot
-    systemctl disable nginx
-    systemctl disable xray
-    systemctl disable stunnel4
-    systemctl disable dropbear
-    systemctl disable ws-stunnel
-    systemctl disable haproxy
+    for svc in $LOCKED_SERVICES; do
+        systemctl disable "$svc" 2>/dev/null
+    done
 
     # Update crontab to check every 3 minutes when expired/invalid
     sed -i "/cek-lisensi/d" /etc/crontab
@@ -55,19 +55,13 @@ function enable_services() {
         echo -e "✅ Lisensi Aktif. Menghidupkan ulang layanan VPS..."
         wall "✅ VPS UNBANNED / Lisensi Aktif. SCRIPT UNLOCKED ✅"
 
-        systemctl enable nginx
-        systemctl enable xray
-        systemctl enable stunnel4
-        systemctl enable dropbear
-        systemctl enable ws-stunnel
-        systemctl enable haproxy
+        for svc in $LOCKED_SERVICES; do
+            systemctl enable "$svc" 2>/dev/null
+        done
 
-        systemctl start nginx
-        systemctl start xray
-        systemctl start stunnel4
-        systemctl start dropbear
-        systemctl start ws-stunnel
-        systemctl start haproxy
+        for svc in $LOCKED_SERVICES; do
+            systemctl start "$svc" 2>/dev/null
+        done
     fi
 }
 
