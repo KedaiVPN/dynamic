@@ -1520,6 +1520,19 @@ echo -e "[ ${GREEN}INFO${NC} ] Update Selesai!"
 echo -e "[ ${GREEN}INFO${NC} ] Menu Footer Layout telah di-update."
 echo -e "[ ${GREEN}INFO${NC} ] Script Auto-Kill SSH/Dropbear telah diperbarui."
 
+# Hourly licence refresh from License Manager. Written here as well so an
+# existing VPS gets the schedule from update.sh even when its licence file is
+# missing. The content is only rewritten when it differs, so cron keeps the
+# same file mtime across repeated updates.
+mkdir -p /etc/cron.d
+LICENCE_SYNC_CRON='SHELL=/bin/sh
+PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
+17 * * * * root /usr/local/bin/cek-lisensi --sync'
+if [ "$(cat /etc/cron.d/licence-sync 2>/dev/null)" != "$LICENCE_SYNC_CRON" ]; then
+    printf '%s\n' "$LICENCE_SYNC_CRON" > /etc/cron.d/licence-sync
+    chmod 644 /etc/cron.d/licence-sync
+fi
+
 # The restarts above bring back services a locked VPS had stopped. Re-assert the
 # licence state from /etc/xray/license_exp so the lock survives an update.
 # --sync refreshes the row from License Manager first, so an update also picks
