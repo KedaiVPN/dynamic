@@ -189,6 +189,24 @@ trgo="$(systemctl show xray.service --no-page)"
 strgo=$(echo "${trgo}" | grep '^ActiveState=' | cut -f2 -d=)
 #sswg=$(systemctl status wg-quick@wg0 | grep Active | awk '{print $3}' | cut -d "(" -f2 | cut -d ")" -f1)
 wstls=$(systemctl status ws-stunnel.service | grep Active | awk '{print $3}' | cut -d "(" -f2 | cut -d ")" -f1)
+haproxy_service=$(systemctl show haproxy.service --no-page | grep '^ActiveState=' | cut -f2 -d=)
+nginx_service=$(systemctl show nginx.service --no-page | grep '^ActiveState=' | cut -f2 -d=)
+udp_custom_service=$(systemctl show udp-custom.service --no-page | grep '^ActiveState=' | cut -f2 -d=)
+api_backend_service=$(systemctl show api-backend.service --no-page | grep '^ActiveState=' | cut -f2 -d=)
+if [[ "$api_backend_service" != "active" ]]; then
+  geovpn_api_service=$(systemctl show geovpn-api.service --no-page | grep '^ActiveState=' | cut -f2 -d=)
+  if [[ "$geovpn_api_service" == "active" ]]; then
+    api_backend_service="active"
+  fi
+fi
+vps_monitor_service=$(systemctl show vps-monitor.service --no-page | grep '^ActiveState=' | cut -f2 -d=)
+slowdns_service=$(systemctl show slowdns.service --no-page | grep '^ActiveState=' | cut -f2 -d=)
+badvpn_active=0
+for badvpn_port in 7100 7200 7300; do
+  if [[ "$(systemctl show "badvpn-udpgw@${badvpn_port}.service" --no-page | grep '^ActiveState=' | cut -f2 -d=)" == "active" ]]; then
+    badvpn_active=$((badvpn_active + 1))
+  fi
+done
 #wsdrop=$(systemctl status ws-dropbear.service | grep Active | awk '{print $3}' | cut -d "(" -f2 | cut -d ")" -f1)
 #wsovpn=$(systemctl status ws-ovpn | grep Active | awk '{print $3}' | cut -d "(" -f2 | cut -d ")" -f1)
 #wsopen=$(systemctl status ws-openssh | grep Active | awk '{print $3}' | cut -d "(" -f2 | cut -d ")" -f1)
@@ -322,6 +340,59 @@ else
    swsdrop="${BIRed}Not Running (Error)${NC}"
 fi
 
+# STATUS SERVICE HAPROXY
+if [[ $haproxy_service == "active" ]]; then
+  status_haproxy="${BIGreen}Running (No Error)${NC}"
+else
+  status_haproxy="${BIRed}Not Running (Error)${NC}"
+fi
+
+# STATUS SERVICE NGINX
+if [[ $nginx_service == "active" ]]; then
+  status_nginx="${BIGreen}Running (No Error)${NC}"
+else
+  status_nginx="${BIRed}Not Running (Error)${NC}"
+fi
+
+# STATUS SERVICE UDP CUSTOM
+if [[ $udp_custom_service == "active" ]]; then
+  status_udp_custom="${BIGreen}Running (No Error)${NC}"
+else
+  status_udp_custom="${BIRed}Not Running (Error)${NC}"
+fi
+
+# STATUS SERVICE BADVPN UDPGW (7100-7300)
+if [[ $badvpn_active -eq 3 ]]; then
+  status_badvpn="${BIGreen}Running (No Error)${NC}"
+elif [[ $badvpn_active -gt 0 ]]; then
+  status_badvpn="${BIYellow}Partial (${badvpn_active}/3 Active)${NC}"
+else
+  status_badvpn="${BIRed}Not Running (Error)${NC}"
+fi
+
+# STATUS SERVICE SLOWDNS (OPTIONAL)
+if [[ $slowdns_service == "active" ]]; then
+  status_slowdns="${BIGreen}Running (No Error)${NC}"
+elif [[ $slowdns_service == "failed" ]]; then
+  status_slowdns="${BIRed}Failed (Error)${NC}"
+else
+  status_slowdns="${BIYellow}Inactive (Optional)${NC}"
+fi
+
+# STATUS SERVICE API BACKEND
+if [[ $api_backend_service == "active" ]]; then
+  status_api_backend="${BIGreen}Running (No Error)${NC}"
+else
+  status_api_backend="${BIRed}Not Running (Error)${NC}"
+fi
+
+# STATUS SERVICE VPS MONITOR
+if [[ $vps_monitor_service == "active" ]]; then
+  status_vps_monitor="${BIGreen}Running (No Error)${NC}"
+else
+  status_vps_monitor="${BIRed}Not Running (Error)${NC}"
+fi
+
 # TOTAL RAM
 total_ram=` grep "MemTotal: " /proc/meminfo | awk '{ print $2}'`
 totalram=$(($total_ram/1024))
@@ -358,7 +429,7 @@ kernelku=$(uname -r)
 Domen="$(cat /etc/xray/domain)"
 echo -e ""
 echo -e "${BIRed} ╔══════════════════════════════════════════════════════════╗${NC}"
-echo -e "${BIRed} ║                  ${BIWhite}${UWhite}> SYSTEM INFORMATION <${NC}                  ${BIRed}║${NC}"
+echo -e "${BIRed} ║                    ${BIWhite}${UWhite}> SYSTEM STATUS <${NC}                     ${BIRed}║${NC}"
 echo -e "${BIRed} ╠══════════════════════════════════════════════════════════╣${NC}"
 echo -e " ${BIYellow}Hostname    : ${BIWhite}$HOSTNAME${NC}"
 echo -e " ${BIYellow}OS Name     : ${BIWhite}$Tipe${NC}"
@@ -382,6 +453,13 @@ echo -e " ${BIYellow}XRAYS Trojan            : $status_virus_trojan"
 echo -e " ${BIYellow}Trojan GO               : $status_trgo"
 echo -e " ${BIYellow}Websocket TLS           : $swstls"
 echo -e " ${BIYellow}Websocket None TLS      : $swstls"
+echo -e " ${BIYellow}HAProxy                 : $status_haproxy"
+echo -e " ${BIYellow}Nginx                   : $status_nginx"
+echo -e " ${BIYellow}UDP Custom              : $status_udp_custom"
+echo -e " ${BIYellow}BadVPN UDPGW 7100-7300  : $status_badvpn"
+echo -e " ${BIYellow}SlowDNS                 : $status_slowdns"
+echo -e " ${BIYellow}API Backend             : $status_api_backend"
+echo -e " ${BIYellow}VPS Monitor             : $status_vps_monitor"
 echo -e "${BIRed} ╚══════════════════════════════════════════════════════════╝${NC}"
 echo ""
 read -n 1 -s -r -p " Press any key to back on menu"

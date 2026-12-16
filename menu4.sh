@@ -458,7 +458,7 @@ echo -e "      ${IYellow}DROPBEAR: $resdbr ${IYellow} | SSH-WS: $ressshws ${IYel
 echo -e "${BIRed} ╔══════════════════════════════════════════════════════════╗${NC}"
 echo -e "${BIRed} ║  ${BIRed}[${BIWhite}01${BIRed}]${BIWhite} SSHWS            ${BIRed}[${BIWhite}06${BIRed}]${BIWhite} RESTORE EXPIRED USER         ${BIRed}║${NC}"
 echo -e "${BIRed} ║  ${BIRed}[${BIWhite}02${BIRed}]${BIWhite} VMESS            ${BIRed}[${BIWhite}07${BIRed}]${BIWhite} USER BANDWIDTH               ${BIRed}║${NC}"
-echo -e "${BIRed} ║  ${BIRed}[${BIWhite}03${BIRed}]${BIWhite} VLESS            ${BIRed}[${BIWhite}08${BIRed}]${BIWhite} RUNNING STATUS               ${BIRed}║${NC}"
+echo -e "${BIRed} ║  ${BIRed}[${BIWhite}03${BIRed}]${BIWhite} VLESS            ${BIRed}[${BIWhite}08${BIRed}]${BIWhite} SYSTEM STATUS                ${BIRed}║${NC}"
 echo -e "${BIRed} ║  ${BIRed}[${BIWhite}04${BIRed}]${BIWhite} TROJAN           ${BIRed}[${BIWhite}09${BIRed}]${BIWhite} BACKUP/RESTORE               ${BIRed}║${NC}"
 echo -e "${BIRed} ║  ${BIRed}[${BIWhite}05${BIRed}]${BIWhite} SHADOWSOCK       ${BIRed}[${BIWhite}10${BIRed}]${BIWhite} FEATURES                     ${BIRed}║${NC}"
 echo -e "${BIRed} ╚══════════════════════════════════════════════════════════╝${NC}"
