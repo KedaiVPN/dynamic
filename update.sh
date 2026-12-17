@@ -10,6 +10,15 @@ RED='\033[0;31m'
 GREEN='\033[0;32m'
 NC='\033[0m'
 
+# Catat path absolut script ini sebelum working directory berubah (mis. cd /etc/nevermore-api/node)
+UPDATE_SCRIPT_PATH=""
+if [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
+    _update_script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)"
+    if [ -n "$_update_script_dir" ]; then
+        UPDATE_SCRIPT_PATH="${_update_script_dir}/$(basename "${BASH_SOURCE[0]}")"
+    fi
+fi
+
 echo -e "[ ${GREEN}INFO${NC} ] Memulai Update..."
 
 # 1. Update Timezone ke Asia/Jakarta
@@ -1544,3 +1553,19 @@ if [ -f /etc/xray/license_exp ] && [ -x /usr/local/bin/cek-lisensi ]; then
 fi
 
 echo -e "[ ${GREEN}INFO${NC} ] Timezone server sekarang: $(date)"
+
+# Hapus file installer update.sh yang didownload manual tanpa menyentuh /usr/bin/update
+cleanup_downloaded_update_script() {
+    local self_path="${1:-$UPDATE_SCRIPT_PATH}"
+    local root_update_path="${2:-/root/update.sh}"
+    if [ -n "$self_path" ] && [ -f "$self_path" ] && [ "$(basename "$self_path")" = "update.sh" ]; then
+        if [ "$self_path" != "/usr/bin/update" ] && [ ! -d "$(dirname "$self_path")/.git" ]; then
+            rm -f "$self_path"
+        fi
+    fi
+    if [ -n "$root_update_path" ] && [ -f "$root_update_path" ] && [ ! -d "$(dirname "$root_update_path")/.git" ]; then
+        rm -f "$root_update_path"
+    fi
+}
+
+cleanup_downloaded_update_script
