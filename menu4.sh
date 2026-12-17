@@ -90,54 +90,111 @@ export NETWORK_IFACE="$(ip route show to default | awk '{print $5}')"
 clear && printf '\033[3J'
 clear && printf '\033[3J' && clear && printf '\033[3J' && clear && printf '\033[3J'
 clear && printf '\033[3J';clear && printf '\033[3J';clear && printf '\033[3J'
-cek=$(service ssh status | grep active | cut -d ' ' -f5)
-if [ "$cek" = "active" ]; then
-stat=-f5
-else
-stat=-f7
-fi
-ssh=$(service ssh status | grep active | cut -d ' ' $stat)
-if [ "$ssh" = "active" ]; then
-ressh="${BIGreen}ON${NC}"
-else
-ressh="${red}OFF${NC}"
-fi
-sshstunel=$(service stunnel4 status | grep active | cut -d ' ' $stat)
-if [ "$sshstunel" = "active" ]; then
-resst="${BIGreen}ON${NC}"
-else
-resst="${red}OFF${NC}"
-fi
-sshws=$(service ws-stunnel status | grep active | cut -d ' ' $stat)
-if [ "$sshws" = "active" ]; then
-ressshws="${BIGreen}ON${NC}"
-else
-ressshws="${red}OFF${NC}"
-fi
-ngx=$(service nginx status | grep active | cut -d ' ' $stat)
-if [ "$ngx" = "active" ]; then
-resngx="${BIGreen}ON${NC}"
-else
-resngx="${red}OFF${NC}"
-fi
-dbr=$(service dropbear status | grep active | cut -d ' ' $stat)
-if [ "$dbr" = "active" ]; then
-resdbr="${BIGreen}ON${NC}"
-else
-resdbr="${red}OFF${NC}"
-fi
-v2r=$(service xray status | grep active | cut -d ' ' $stat)
-if [ "$v2r" = "active" ]; then
-resv2r="${BIGreen}ON${NC}"
-else
-resv2r="${red}OFF${NC}"
-fi
-hpx=$(systemctl status haproxy | grep Active | awk '{print $3}' | cut -d "(" -f2 | cut -d ")" -f1)
-if [ "$hpx" = "running" ]; then
-reshpx="${BIGreen}ON${NC}"
-else
-reshpx="${red}OFF${NC}"
-fi
+_menu_svc_active_state() {
+  systemctl show "$1" --no-page 2>/dev/null | grep '^ActiveState=' | cut -f2 -d=
+}
+
+collect_menu_service_status() {
+  MENU_ERROR_SERVICES=()
+  local spec svc label state api_state badvpn_active badvpn_port slowdns_state slowdns_enabled
+  local core_specs=(
+    "ssh.service:SSH"
+    "dropbear.service:DROPBEAR"
+    "stunnel4.service:STUNNEL"
+    "ws-stunnel.service:SSH-WS"
+    "xray.service:XRAY"
+    "nginx.service:NGINX"
+    "haproxy.service:HAPROXY"
+    "udp-custom.service:UDP-CUSTOM"
+    "fail2ban.service:FAIL2BAN"
+    "cron.service:CRON"
+    "vnstat.service:VNSTAT"
+    "vps-monitor.service:VPS-MONITOR"
+  )
+
+  for spec in "${core_specs[@]}"; do
+    svc="${spec%%:*}"
+    label="${spec#*:}"
+    state="$(_menu_svc_active_state "$svc")"
+    if [[ "$state" != "active" ]]; then
+      MENU_ERROR_SERVICES+=("$label")
+    fi
+  done
+
+  api_state="$(_menu_svc_active_state "api-backend.service")"
+  if [[ "$api_state" != "active" ]]; then
+    if [[ "$(_menu_svc_active_state "geovpn-api.service")" == "active" ]]; then
+      api_state="active"
+    fi
+  fi
+  if [[ "$api_state" != "active" ]]; then
+    MENU_ERROR_SERVICES+=("API-BACKEND")
+  fi
+
+  badvpn_active=0
+  for badvpn_port in 7100 7200 7300; do
+    if [[ "$(_menu_svc_active_state "badvpn-udpgw@${badvpn_port}.service")" == "active" ]]; then
+      badvpn_active=$((badvpn_active + 1))
+    fi
+  done
+  if [[ "$badvpn_active" -eq 0 ]]; then
+    MENU_ERROR_SERVICES+=("BADVPN")
+  elif [[ "$badvpn_active" -lt 3 ]]; then
+    MENU_ERROR_SERVICES+=("BADVPN (${badvpn_active}/3)")
+  fi
+
+  # SlowDNS is optional: only flag as error if enabled-but-down or failed
+  slowdns_state="$(_menu_svc_active_state "slowdns.service")"
+  slowdns_enabled="$(systemctl is-enabled slowdns.service 2>/dev/null || true)"
+  if [[ "$slowdns_state" == "failed" ]] || { [[ "$slowdns_enabled" == "enabled" ]] && [[ "$slowdns_state" != "active" ]]; }; then
+    MENU_ERROR_SERVICES+=("SLOWDNS")
+  fi
+}
+
+render_menu_service_status() {
+  if [[ ${#MENU_ERROR_SERVICES[@]} -eq 0 ]]; then
+    local label="ALL SERVICES: RUNNING"
+    local pad=$(( (60 - ${#label}) / 2 ))
+    printf '%*s' "$pad" ""
+    echo -e "${IYellow}ALL SERVICES: ${BIGreen}RUNNING${NC}"
+    return
+  fi
+
+  local prefix="ERROR: "
+  local max_width=56
+  local line="$prefix"
+  local first_line=1
+  local item sep pad
+  for item in "${MENU_ERROR_SERVICES[@]}"; do
+    if [[ "$line" == "$prefix" || "$line" == "       " ]]; then
+      sep=""
+    else
+      sep=", "
+    fi
+    if [[ $(( ${#line} + ${#sep} + ${#item} )) -gt $max_width && "$line" != "$prefix" && "$line" != "       " ]]; then
+      if [[ $first_line -eq 1 ]]; then
+        echo -e "  ${BIRed}ERROR: ${BIWhite}${line#"$prefix"}${NC}"
+        first_line=0
+      else
+        echo -e "         ${BIWhite}${line#"       "}${NC}"
+      fi
+      line="       ${item}"
+    else
+      line+="${sep}${item}"
+    fi
+  done
+
+  if [[ $first_line -eq 1 ]]; then
+    pad=$(( (60 - ${#line}) / 2 ))
+    [[ $pad -lt 2 ]] && pad=2
+    printf '%*s' "$pad" ""
+    echo -e "${BIRed}ERROR: ${BIWhite}${line#"$prefix"}${NC}"
+  else
+    echo -e "         ${BIWhite}${line#"       "}${NC}"
+  fi
+}
+
+collect_menu_service_status
 function addhost(){
 clear && printf '\033[3J'
 echo -e "${BIRed} ╔══════════════════════════════════════════════════════════╗${NC}"
@@ -453,8 +510,7 @@ echo -e "${BIRed} ║  ${BIRed}[>] ${IYellow}IP-VPS      :  ${BIWhite}$IPVPS${NC
 echo -e "${BIRed} ║  ${BIRed}[>] ${IYellow}Client      :  ${BIWhite}$client_name ${BIRed}[${BIWhite} Expired: $exp_days ${BIRed}]${NC}"
 echo -e "${BIRed} ║  ${BIRed}[>] ${IYellow}Traffic     :  ${BIWhite}Daily: $daily_usage | Total: $monthly_usage ${NC}"
 echo -e "${BIRed} ╚══════════════════════════════════════════════════════════╝${NC}"
-echo -e "      ${IYellow}SSH: $ressh ${IYellow} | NGINX: $resngx ${IYellow} | XRAY: $resv2r ${IYellow} | HAPROXY: $reshpx${NC}"
-echo -e "      ${IYellow}DROPBEAR: $resdbr ${IYellow} | SSH-WS: $ressshws ${IYellow} | STUNNEL: $resst${NC}"
+render_menu_service_status
 echo -e "${BIRed} ╔══════════════════════════════════════════════════════════╗${NC}"
 echo -e "${BIRed} ║  ${BIRed}[${BIWhite}01${BIRed}]${BIWhite} SSHWS            ${BIRed}[${BIWhite}06${BIRed}]${BIWhite} RESTORE EXPIRED USER         ${BIRed}║${NC}"
 echo -e "${BIRed} ║  ${BIRed}[${BIWhite}02${BIRed}]${BIWhite} VMESS            ${BIRed}[${BIWhite}07${BIRed}]${BIWhite} USER BANDWIDTH               ${BIRed}║${NC}"

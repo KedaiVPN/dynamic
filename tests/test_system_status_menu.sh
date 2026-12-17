@@ -58,6 +58,14 @@ NC='[NC]'
 systemctl() {
     local action="$1"
     local unit="$2"
+    if [[ "$action" == "is-enabled" ]]; then
+        if [[ "$unit" == "slowdns.service" && -n "${MOCK_SLOWDNS_ENABLED:-}" ]]; then
+            printf '%s\n' "$MOCK_SLOWDNS_ENABLED"
+            [[ "$MOCK_SLOWDNS_ENABLED" == "enabled" ]]
+            return
+        fi
+        return 1
+    fi
     if [[ "$action" != "show" ]]; then
         echo "unexpected systemctl action: $*" >&2
         return 1
@@ -116,8 +124,98 @@ out_c=$(MOCK_SLOWDNS=failed bash "$TMP/check_services.sh")
 grep -Fq 'badvpn=[RED]Not Running (Error)[NC]' <<< "$out_c"
 grep -Fq 'slowdns=[RED]Failed (Error)[NC]' <<< "$out_c"
 
-# 5. Syntax checks
+# Scenario D: SlowDNS enabled but stopped -> Not Running (Error)
+out_d=$(MOCK_SLOWDNS=inactive MOCK_SLOWDNS_ENABLED=enabled bash "$TMP/check_services.sh")
+grep -Fq 'slowdns=[RED]Not Running (Error)[NC]' <<< "$out_d"
+
+# 5. Main menu unified status banner in menu4.sh
+if grep -Fq -- 'SSH: $ressh' "$ROOT/menu4.sh" || grep -Fq -- 'DROPBEAR: $resdbr' "$ROOT/menu4.sh"; then
+    echo 'FAIL: menu4.sh still contains old per-service ON/OFF banner' >&2
+    exit 1
+fi
+
+cat > "$TMP/check_menu_banner.sh" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+IYellow=''
+BIGreen=''
+BIRed=''
+BIWhite=''
+NC=''
+
+systemctl() {
+    local action="$1"
+    local unit="$2"
+    if [[ "$action" == "is-enabled" ]]; then
+        if [[ "$unit" == "slowdns.service" && -n "${MOCK_SLOWDNS_ENABLED:-}" ]]; then
+            printf '%s\n' "$MOCK_SLOWDNS_ENABLED"
+            [[ "$MOCK_SLOWDNS_ENABLED" == "enabled" ]]
+            return
+        fi
+        return 1
+    fi
+    case "$unit" in
+        ssh.service) printf 'ActiveState=%s\n' "${MOCK_SSH:-active}" ;;
+        dropbear.service) printf 'ActiveState=%s\n' "${MOCK_DROPBEAR:-active}" ;;
+        stunnel4.service) printf 'ActiveState=%s\n' "${MOCK_STUNNEL:-active}" ;;
+        ws-stunnel.service) printf 'ActiveState=%s\n' "${MOCK_WS:-active}" ;;
+        xray.service) printf 'ActiveState=%s\n' "${MOCK_XRAY:-active}" ;;
+        nginx.service) printf 'ActiveState=%s\n' "${MOCK_NGINX:-active}" ;;
+        haproxy.service) printf 'ActiveState=%s\n' "${MOCK_HAPROXY:-active}" ;;
+        udp-custom.service) printf 'ActiveState=%s\n' "${MOCK_UDP:-active}" ;;
+        fail2ban.service) printf 'ActiveState=%s\n' "${MOCK_FAIL2BAN:-active}" ;;
+        cron.service) printf 'ActiveState=%s\n' "${MOCK_CRON:-active}" ;;
+        vnstat.service) printf 'ActiveState=%s\n' "${MOCK_VNSTAT:-active}" ;;
+        api-backend.service) printf 'ActiveState=%s\n' "${MOCK_API:-active}" ;;
+        geovpn-api.service) printf 'ActiveState=%s\n' "${MOCK_GEOVPN_API:-inactive}" ;;
+        vps-monitor.service) printf 'ActiveState=%s\n' "${MOCK_MONITOR:-active}" ;;
+        badvpn-udpgw@7100.service) printf 'ActiveState=%s\n' "${MOCK_BADVPN_7100:-active}" ;;
+        badvpn-udpgw@7200.service) printf 'ActiveState=%s\n' "${MOCK_BADVPN_7200:-active}" ;;
+        badvpn-udpgw@7300.service) printf 'ActiveState=%s\n' "${MOCK_BADVPN_7300:-active}" ;;
+        slowdns.service) printf 'ActiveState=%s\n' "${MOCK_SLOWDNS:-inactive}" ;;
+        *) printf 'ActiveState=inactive\n' ;;
+    esac
+}
+EOF
+
+sed -n '/^_menu_svc_active_state() {$/,/^collect_menu_service_status$/p' "$ROOT/menu4.sh" >> "$TMP/check_menu_banner.sh"
+echo 'render_menu_service_status' >> "$TMP/check_menu_banner.sh"
+
+# Banner 1: All core active, SlowDNS optional inactive -> ALL SERVICES: RUNNING
+b1=$(bash "$TMP/check_menu_banner.sh")
+grep -Fq 'ALL SERVICES: RUNNING' <<< "$b1"
+
+# Banner 2: SlowDNS enabled + active -> ALL SERVICES: RUNNING
+b2=$(MOCK_SLOWDNS=active MOCK_SLOWDNS_ENABLED=enabled bash "$TMP/check_menu_banner.sh")
+grep -Fq 'ALL SERVICES: RUNNING' <<< "$b2"
+
+# Banner 3: SlowDNS enabled + inactive -> ERROR: SLOWDNS
+b3=$(MOCK_SLOWDNS=inactive MOCK_SLOWDNS_ENABLED=enabled bash "$TMP/check_menu_banner.sh")
+grep -Fq 'ERROR: SLOWDNS' <<< "$b3"
+
+# Banner 4: XRAY down + BadVPN partial (2/3) -> ERROR: XRAY, BADVPN (2/3)
+b4=$(MOCK_XRAY=inactive MOCK_BADVPN_7300=inactive bash "$TMP/check_menu_banner.sh")
+grep -Fq 'ERROR: XRAY, BADVPN (2/3)' <<< "$b4"
+
+# Banner 5: API fallback via geovpn-api -> ALL SERVICES: RUNNING
+b5=$(MOCK_API=inactive MOCK_GEOVPN_API=active bash "$TMP/check_menu_banner.sh")
+grep -Fq 'ALL SERVICES: RUNNING' <<< "$b5"
+
+# Banner 6: Many errors wrap cleanly within 60 chars per line
+b6=$(MOCK_SSH=inactive MOCK_DROPBEAR=inactive MOCK_STUNNEL=inactive MOCK_WS=inactive MOCK_XRAY=inactive MOCK_NGINX=inactive MOCK_HAPROXY=inactive MOCK_UDP=inactive MOCK_BADVPN_7100=inactive MOCK_BADVPN_7200=inactive MOCK_BADVPN_7300=inactive bash "$TMP/check_menu_banner.sh")
+[[ $(printf '%s\n' "$b6" | wc -l) -ge 2 ]] || {
+    echo "FAIL: expected multi-line wrap for many errors, got: $b6" >&2
+    exit 1
+}
+while IFS= read -r l; do
+    [[ ${#l} -le 60 ]] || {
+        printf 'FAIL: wrapped error line too wide (%d chars): %s\n' "${#l}" "$l" >&2
+        exit 1
+    }
+done <<< "$b6"
+
+# 6. Syntax checks
 bash -n "$ROOT/menu4.sh"
 bash -n "$ROOT/running.sh"
 
-echo 'PASS: SYSTEM STATUS menu and extended service checks work as expected'
+echo 'PASS: SYSTEM STATUS menu, unified header status, and extended service checks work as expected'

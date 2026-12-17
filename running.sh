@@ -201,6 +201,7 @@ if [[ "$api_backend_service" != "active" ]]; then
 fi
 vps_monitor_service=$(systemctl show vps-monitor.service --no-page | grep '^ActiveState=' | cut -f2 -d=)
 slowdns_service=$(systemctl show slowdns.service --no-page | grep '^ActiveState=' | cut -f2 -d=)
+slowdns_enabled=$(systemctl is-enabled slowdns.service 2>/dev/null || true)
 badvpn_active=0
 for badvpn_port in 7100 7200 7300; do
   if [[ "$(systemctl show "badvpn-udpgw@${badvpn_port}.service" --no-page | grep '^ActiveState=' | cut -f2 -d=)" == "active" ]]; then
@@ -375,6 +376,8 @@ if [[ $slowdns_service == "active" ]]; then
   status_slowdns="${BIGreen}Running (No Error)${NC}"
 elif [[ $slowdns_service == "failed" ]]; then
   status_slowdns="${BIRed}Failed (Error)${NC}"
+elif [[ $slowdns_enabled == "enabled" ]]; then
+  status_slowdns="${BIRed}Not Running (Error)${NC}"
 else
   status_slowdns="${BIYellow}Inactive (Optional)${NC}"
 fi
