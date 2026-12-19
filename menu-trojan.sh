@@ -99,7 +99,7 @@ clear && printf '\033[3J'
 xray_check_user_logins trojan
 echo ""
 read -n 1 -s -r -p "Press any key to back on menu"
-menu
+menu-trojan
 }
 function detailws() {
 clear && printf '\033[3J'
@@ -108,7 +108,7 @@ xray_list_accounts_table trojan
 echo ""
 read -rp " Input Username : " user
 if [ -z "$user" ]; then
-menu
+menu-trojan
 fi
 
 if xray_account_detail_lookup trojan "$user"; then
@@ -149,7 +149,7 @@ else
 fi
 echo ""
 read -n 1 -s -r -p " Press any key to back on menu"
-menu
+menu-trojan
 }
 function renewws(){
 clear && printf '\033[3J'
@@ -163,7 +163,7 @@ NUMBER_OF_CLIENTS=$(grep -c -E "^#trg " "/etc/xray/config.json")
 		_xray_ui_box_footer
         echo ""
         read -n 1 -s -r -p " Press any key to back on menu"
-        menu
+        menu-trojan
 	fi
 
 	clear && printf '\033[3J'
@@ -177,7 +177,7 @@ NUMBER_OF_CLIENTS=$(grep -c -E "^#trg " "/etc/xray/config.json")
     _xray_ui_box_footer
 	read -rp " Input Username : " user
     if [ -z $user ]; then
-    menu
+    menu-trojan
     else
     read -p "Expired (days): " masaaktif
     quota=""
@@ -276,7 +276,7 @@ NUMBER_OF_CLIENTS=$(grep -c -E "^#trg " "/etc/xray/config.json")
     _xray_ui_box_footer
     echo ""
     read -n 1 -s -r -p " Press any key to back on menu"
-    menu
+    menu-trojan
   fi
 }
 function delws() {
@@ -290,7 +290,7 @@ NUMBER_OF_CLIENTS=${#del_rows[@]}
 		echo ""
 		_xray_ui_box_footer
 		read -n 1 -s -r -p " Press any key to back on menu"
-		menu
+		menu-trojan
 	fi
 
 	clear && printf '\033[3J'
@@ -315,7 +315,7 @@ NUMBER_OF_CLIENTS=${#del_rows[@]}
 			read -rp " Select one client [1-${NUMBER_OF_CLIENTS}] (x=back) : " CLIENT_NUMBER
 		fi
 		if [[ "$CLIENT_NUMBER" == "x" || "$CLIENT_NUMBER" == "X" ]]; then
-			menu
+			menu-trojan
 		fi
 	done
 IFS='|' read -r user exp _ <<< "${del_rows[$((CLIENT_NUMBER - 1))]}"
@@ -347,7 +347,7 @@ _xray_ui_box_footer
     echo ""
     read -n 1 -s -r -p " Press any key to back on menu"
     
-    menu
+    menu-trojan
 }
 function unlockws() {
 clear && printf '\033[3J'
@@ -385,7 +385,7 @@ if [[ ${NUMBER_OF_CLIENTS} == '0' ]]; then
   echo ""
   _xray_ui_box_footer
   read -n 1 -s -r -p " Press any key to back on menu"
-  menu
+  menu-trojan
 fi
 
 _xray_ui_box_header "UNLOCK TROJAN ACCOUNT"
@@ -430,7 +430,7 @@ if [[ "$kind" == "ip" ]]; then
   _xray_ui_box_footer
   echo ""
   read -n 1 -s -r -p " Press any key to back on menu"
-  menu
+  menu-trojan
 fi
 
 quota=""
@@ -472,7 +472,7 @@ echo -e " ${BIYellow}Limit     : ${BICyan}${quota} GB${NC}"
 _xray_ui_box_footer
 echo ""
 read -n 1 -s -r -p " Press any key to back on menu"
-menu
+menu-trojan
 }
 
 function trialtrojan(){
@@ -486,7 +486,7 @@ function trialtrojan(){
     if [[ -z "$masa_aktif_menit" || ! "$masa_aktif_menit" =~ ^[0-9]+$ ]]; then
         echo -e " ${BIRed}Input tidak valid!${NC}"
         sleep 2
-        menu
+        menu-trojan
     fi
 
     # Check if user exists
@@ -494,7 +494,7 @@ function trialtrojan(){
     if [[ ${CLIENT_EXISTS} == '1' ]]; then
         echo "User conflict, try again."
         sleep 2
-        menu
+        menu-trojan
     fi
 
     uuid=$(cat /proc/sys/kernel/random/uuid)
@@ -568,7 +568,7 @@ function trialtrojan(){
     _xray_ui_box_footer
 
     read -n 1 -s -r -p " Press any key to back on menu"
-    menu
+    menu-trojan
 }
 
 clear && printf '\033[3J'
@@ -596,8 +596,7 @@ case $opt in
 5) clear && printf '\033[3J' ; unlockws ;;
 6) clear && printf '\033[3J' ; detailws ;;
 7) clear && printf '\033[3J' ; trialtrojan ;;
-8) clear && printf '\033[3J' ; xray_autolock_menu ; menu ;;
-0) clear && printf '\033[3J' ; menu ;;
-x) exit ;;
+8) clear && printf '\033[3J' ; xray_autolock_menu ; menu-trojan ;;
+0|x|X|"") clear && printf '\033[3J' ; menu ;;
 *) echo -e " ${BIRed}Invalid option.${NC}" ; sleep 1 ; menu-trojan ;;
 esac

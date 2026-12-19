@@ -171,7 +171,7 @@ fi
 
 read -n 1 -s -r -p " Press any key to back on menu"
 
-menu
+menu-ssh
 }
 function autodel(){
 clear && printf '\033[3J'
@@ -221,7 +221,7 @@ clear && printf '\033[3J'
                _ssh_ui_box_footer
                
                read -n 1 -s -r -p " Press any key to back on menu"
-               menu
+               menu-ssh
         
 }
 function ceklim(){
@@ -247,7 +247,7 @@ fi
 _ssh_ui_box_footer
 echo " ";
 read -n 1 -s -r -p " Press any key to back on menu"
-menu
+menu-ssh
 }
 function cek(){
 clear && printf '\033[3J'
@@ -707,7 +707,7 @@ rm -f /tmp/vpn-login-tcp.txt
 rm -f /tmp/vpn-login-udp.txt
 read -n 1 -s -r -p " Press any key to back on menu"
 
-menu
+menu-ssh
 }
 function member(){
 clear && printf '\033[3J'
@@ -733,7 +733,7 @@ _ssh_ui_divider
 echo -e " ${BIWhite}Account number: $JUMLAH user${NC}"
 _ssh_ui_box_footer
 read -n 1 -s -r -p " Press any key to back on menu"
-menu
+menu-ssh
 }
 function renew(){
 clear && printf '\033[3J'
@@ -800,7 +800,7 @@ echo -e ""
 _ssh_ui_box_footer
 fi
 read -n 1 -s -r -p " Press any key to back on menu"
-menu
+menu-ssh
 }
 function autokill(){
 clear && printf '\033[3J'
@@ -886,14 +886,14 @@ case $AutoKill in
                 service cron restart >/dev/null 2>&1
                 ;;
                 x|X)
-                menu
+                menu-ssh
                 ;;
                 *)
                 echo -e " ${BIRed}Please enter a correct number${NC}"
                 ;;
         esac
 read -n 1 -s -r -p " Press any key to back on menu"
-menu
+menu-ssh
 }
 function editlimit(){
 clear && printf '\033[3J'
@@ -919,7 +919,7 @@ else
         _ssh_ui_box_footer
 fi
 read -n 1 -s -r -p " Press any key to back on menu"
-menu
+menu-ssh
 }
 function manual_lock_unlock(){
 clear && printf '\033[3J'
@@ -963,7 +963,7 @@ else
 fi
 _ssh_ui_box_footer
 read -n 1 -s -r -p " Press any key to back on menu"
-menu
+menu-ssh
 }
 
 function trialssh(){
@@ -979,7 +979,7 @@ function trialssh(){
     if [[ -z "$masa_aktif_menit" || ! "$masa_aktif_menit" =~ ^[0-9]+$ ]]; then
         echo -e "${EROR} Input tidak valid!"
         sleep 2
-        menu
+        menu-ssh
     fi
 
     now=$(date +%s)
@@ -1032,7 +1032,7 @@ function trialssh(){
     _ssh_ui_box_footer
 
     read -n 1 -s -r -p " Press any key to back on menu"
-    menu
+    menu-ssh
 }
 
 clear && printf '\033[3J'
@@ -1068,8 +1068,7 @@ case $opt in
 9) clear && printf '\033[3J' ; editlimit ;;
 10) clear && printf '\033[3J' ; manual_lock_unlock ;;
 11) clear && printf '\033[3J' ; trialssh ;;
-12) clear && printf '\033[3J' ; slowdns ;;
-0) clear && printf '\033[3J' ; menu ;;
-x) exit ;;
+12) clear && printf '\033[3J' ; slowdns ; menu-ssh ;;
+0|x|X|"") clear && printf '\033[3J' ; menu ;;
 *) echo -e " ${BIRed}Invalid option.${NC}" ; sleep 1 ; menu-ssh ;;
 esac

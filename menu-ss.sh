@@ -139,7 +139,7 @@ rm -rf /tmp/other.txt
 _ss_ui_box_footer
 echo ""
 read -n 1 -s -r -p " Press any key to back on menu"
-menu
+menu-ss
 }
 function renewws(){
 clear && printf '\033[3J'
@@ -153,7 +153,7 @@ NUMBER_OF_CLIENTS=$(grep -c -E "^### " "/etc/xray/config.json")
 		_ss_ui_box_footer
         echo ""
         read -n 1 -s -r -p " Press any key to back on menu"
-        menu
+        menu-ss
 	fi
 
 	clear && printf '\033[3J'
@@ -165,7 +165,7 @@ NUMBER_OF_CLIENTS=$(grep -c -E "^### " "/etc/xray/config.json")
     _ss_ui_box_footer
 	read -rp " Input Username : " user
     if [ -z $user ]; then
-    menu
+    menu-ss
     else
     read -p " Expired (days): " masaaktif
     exp=$(grep -wE "^### $user" "/etc/xray/config.json" | cut -d ' ' -f 3 | sort | uniq)
@@ -190,7 +190,7 @@ NUMBER_OF_CLIENTS=$(grep -c -E "^### " "/etc/xray/config.json")
     _ss_ui_box_footer
     echo ""
     read -n 1 -s -r -p " Press any key to back on menu"
-    menu
+    menu-ss
   fi
 }
 function delws() {
@@ -238,7 +238,7 @@ _ss_ui_box_footer
     echo ""
     read -n 1 -s -r -p " Press any key to back on menu"
     
-    menu
+    menu-ss
 }
 clear && printf '\033[3J'
 echo -e "${BIRed} ╔══════════════════════════════════════════════════════════╗${NC}"
@@ -258,7 +258,6 @@ case $opt in
 2|02) clear && printf '\033[3J' ; delws ;;
 3|03) clear && printf '\033[3J' ; renewws;;
 4|04) clear && printf '\033[3J' ; cekws ;;
-0) clear && printf '\033[3J' ; menu ;;
-x|X) exit ;;
-*) echo -e " ${BIRed}Invalid option.${NC}" ; sleep 1 ; menu ;;
+0|x|X|"") clear && printf '\033[3J' ; menu ;;
+*) echo -e " ${BIRed}Invalid option.${NC}" ; sleep 1 ; menu-ss ;;
 esac

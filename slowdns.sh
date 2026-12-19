@@ -583,7 +583,7 @@ menu() {
                 fi
                 read -n 1 -s -r -p "Press any key to back on menu"
                 ;;
-            x|X) return 0 ;;
+            ""|x|X) return 0 ;;
             *) echo "Press any key to back on menu"; sleep 1 ;;
         esac
     done

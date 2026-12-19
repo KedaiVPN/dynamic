@@ -220,7 +220,7 @@ echo -e " ${BIGreen}[ INFO ] Domain updated: ${BIWhite}${host}${NC}"
 echo -e " ${BIYellow}Dont forget to renew gen-ssl!${NC}"
 echo ""
 read -n 1 -s -r -p " Press any key to back on menu"
-menu
+menu_features
 fi
 }
 function genssl(){
@@ -353,8 +353,8 @@ case $opt_br in
 1) clear && printf '\033[3J' ; backup ;;
 2) clear && printf '\033[3J' ; restore ;;
 3) clear && printf '\033[3J' ; autobackup ;;
-x) menu ;;
-*) menu ;;
+x|X|"") menu ;;
+*) echo -e " ${BIRed}Invalid option.${NC}" ; sleep 1 ; menu_backup_restore ;;
 esac
 }
 
@@ -450,8 +450,8 @@ case $opt_feat in
 22) clear && printf '\033[3J' ; wget -q -O /usr/bin/swapram "https://raw.githubusercontent.com/NevermoreSSH/swapram/main/swapram.sh" && chmod +x /usr/bin/swapram && swapram ;;
 23) clear && printf '\033[3J' ; /usr/local/bin/api-modules/api-bot-manager.sh ;;
 24) clear && printf '\033[3J' ; factory-reset.sh ;;
-x) menu ;;
-*) menu ;;
+""|x|X) menu ;;
+*) echo -e " ${BIRed}Invalid option.${NC}" ; sleep 1 ; menu_features ;;
 esac
 }
 
@@ -532,11 +532,11 @@ case $opt in
 4) clear && printf '\033[3J' ; menu-trojan ;;
 5) clear && printf '\033[3J' ; menu-ss ;;
 6) clear && printf '\033[3J' ; cek-expired ;;
-7) clear && printf '\033[3J' ; cek-trafik ;;
+7) clear && printf '\033[3J' ; cek-trafik ; menu ;;
 8) clear && printf '\033[3J' ; running ;;
 9) menu_backup_restore ;;
 10) menu_features ;;
 0) clear && printf '\033[3J' ; menu ;;
 x) exit ;;
-*) echo -e "" ; echo "Press any key to back exit" ; sleep 1 ; exit ;;
+*) echo -e " ${BIRed}Invalid option.${NC}" ; sleep 1 ; menu ;;
 esac

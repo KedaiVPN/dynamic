@@ -72,7 +72,7 @@ echo -e " Atau ketik ${BIRed}x${NC} untuk keluar."
 echo -e ""
 read -p " Username : " restore_user
 
-if [[ "$restore_user" == "x" ]]; then
+if [[ -z "$restore_user" || "$restore_user" == "x" || "$restore_user" == "X" ]]; then
     menu
     exit 0
 fi
