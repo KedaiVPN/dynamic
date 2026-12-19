@@ -236,3 +236,4 @@ print_protocol "vless" "$vless_file" "$lock_vless" "$iplock_vless" "$usage_vless
 echo ""
 print_header "TROJAN USERS"
 print_protocol "trojan" "$trojan_file" "$lock_trojan" "$iplock_trojan" "$usage_trojan"
+read -n 1 -s -r -p " Press any key to return to menu..." || true
