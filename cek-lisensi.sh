@@ -4,6 +4,11 @@
 # webhook must keep reaching this VPS, so haproxy (443 TLS), nginx (loopback
 # 1010/1011) and api-backend are never stopped or disabled here.
 LOCKED_SERVICES="xray stunnel4 dropbear ws-stunnel ws-dropbear slowdns udp-custom badvpn-udpgw@7100 badvpn-udpgw@7200 badvpn-udpgw@7300"
+if [[ -r /usr/local/lib/dynamic/osCompat.sh ]]; then
+    source /usr/local/lib/dynamic/osCompat.sh || exit 1
+    stunnel_unit=$(os_unit stunnel4)
+    LOCKED_SERVICES=${LOCKED_SERVICES/stunnel4/${stunnel_unit%.service}}
+fi
 # Snapshot of the services that were running when the lock landed. Unlock
 # restores exactly that set, so a service the admin had left off stays off.
 LOCK_STATE="/etc/xray/license_lock_state"

@@ -1,3 +1,5 @@
+#!/bin/bash
+source /usr/local/lib/dynamic/osCompat.sh || exit 1
 BIBlack='\033[1;90m'      # Black
 BIRed='\033[1;91m'        # Red
 BIGreen='\033[1;92m'      # Green
@@ -103,24 +105,16 @@ case $Restart in
                 #systemctl restart ws-dropbear.service >/dev/null 2>&1
                 systemctl restart ws-stunnel.service >/dev/null 2>&1
                 systemctl restart xray.service >/dev/null 2>&1
-                systemctl restart haproxy >/dev/null 2>&1
+                os_service_restart haproxy || exit 1
                 if systemctl is-active --quiet slowdns.service 2>/dev/null; then
                     systemctl restart slowdns.service >/dev/null 2>&1
                 fi
-                /etc/init.d/ssh restart
-                if [ -x /etc/init.d/dropbear ]; then
-                    /etc/init.d/dropbear restart
-                else
-                    systemctl restart dropbear
-                fi
-                /etc/init.d/stunnel4 restart
-                if [ -x /etc/init.d/fail2ban ]; then
-                    /etc/init.d/fail2ban restart
-                else
-                    systemctl restart fail2ban
-                fi
-                /etc/init.d/cron restart
-                /etc/init.d/nginx restart
+                os_service_restart ssh || exit 1
+                os_service_restart dropbear || exit 1
+                os_service_restart stunnel4 || exit 1
+                os_service_restart fail2ban || exit 1
+                os_service_restart cron || exit 1
+                os_service_restart nginx || exit 1
                 if [ -f /etc/systemd/system/badvpn-udpgw@.service ]; then
                     systemctl restart badvpn-udpgw@7100 badvpn-udpgw@7200 badvpn-udpgw@7300 >/dev/null 2>&1
                 else
@@ -134,26 +128,22 @@ case $Restart in
                 ;;
                 2|02)
                 clear && printf '\033[3J'
-                /etc/init.d/ssh restart
+                os_service_restart ssh || exit 1
                 _restart_msg "SSH Service Restarted" "${BIGreen}"
                 ;;
                 3|03)
                 clear && printf '\033[3J'
-                if [ -x /etc/init.d/dropbear ]; then
-                    /etc/init.d/dropbear restart
-                else
-                    systemctl restart dropbear
-                fi
+                os_service_restart dropbear || exit 1
                 _restart_msg "Dropbear Service Restarted" "${BIGreen}"
                 ;;
                 4|04)
                 clear && printf '\033[3J'
-                /etc/init.d/stunnel4 restart
+                os_service_restart stunnel4 || exit 1
                 _restart_msg "Stunnel5 Service Restarted" "${BIGreen}"
                 ;;
                 5|05)
                 clear && printf '\033[3J'
-                /etc/init.d/nginx restart
+                os_service_restart nginx || exit 1
                 _restart_msg "Nginx Service Restarted" "${BIGreen}"
                 ;;
                 6|06)
@@ -171,7 +161,7 @@ case $Restart in
                 ;;
                 7|07)
                 clear && printf '\033[3J'
-                systemctl restart haproxy >/dev/null 2>&1
+                os_service_restart haproxy || exit 1
                 _restart_msg "HAProxy Service Restarted" "${BIGreen}"
                 ;;
                 8|08)

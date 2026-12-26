@@ -62,7 +62,7 @@ for script in ssh-vpn.sh update.sh; do
     assert_contains "$script" 'journalctl --vacuum-size=100M'
     # Journald restart must happen before fail2ban restarts so fail2ban opens clean journal handles
     jrn_line=$(grep -n '/etc/systemd/journald.conf.d/99-limit.conf' "$ROOT/$script" | head -n1 | cut -d: -f1)
-    f2b_line=$(grep -n '/etc/fail2ban/jail.local' "$ROOT/$script" | head -n1 | cut -d: -f1)
+    f2b_line=$(grep -n 'cat > /etc/fail2ban/jail.local' "$ROOT/$script" | head -n1 | cut -d: -f1)
     if [ "$jrn_line" -ge "$f2b_line" ]; then
         echo "FAIL: $script configures journald (line $jrn_line) after fail2ban (line $f2b_line)" >&2
         exit 1

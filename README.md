@@ -7,18 +7,29 @@ Mod By Kedai SSH
 <img src="https://img.shields.io/badge/Release-v3.0-red.svg"></h2>
 
 </p> 
-<h2 align="center"> Supported Linux Distribution</h2>
-<p align="center"><img src="https://d33wubrfki0l68.cloudfront.net/5911c43be3b1da526ed609e9c55783d9d0f6b066/9858b/assets/img/debian-ubuntu-hover.png"width="400"></p> 
-<p align="center">
-<img src="https://img.shields.io/static/v1?style=for-the-badge&logo=debian&label=Debian%209&message=Stretch&color=purple"> 
-<img src="https://img.shields.io/static/v1?style=for-the-badge&logo=debian&label=Debian%2010&message=Buster&color=purple">  
-<img src="https://img.shields.io/static/v1?style=for-the-badge&logo=debian&label=Debian%2011&message=bullseye&color=purple"> 
-<p align="center">
-<img src="https://img.shields.io/static/v1?style=for-the-badge&logo=ubuntu&label=ubuntu%2018.04 LTS&message=Bionic Beaver&color=red"> 
-<img src="https://img.shields.io/static/v1?style=for-the-badge&logo=ubuntu&label=ubuntu%2020.04 LTS&message=Focal Fossa&color=red"> 
-</p>
+### Kompatibilitas OS
 
+Satu installer dan satu helper `osCompat.sh` untuk Ubuntu 20.04, 22.04, 24.04, 26.04 dan Debian 11, 12, 13 (amd64/x86_64, systemd, APT). Tidak ada salinan installer terpisah per distro.
 
+| OS | Instalasi baru | Reboot | Updater | Status uji |
+|---|:---:|:---:|:---:|---|
+| Ubuntu 20.04 | Lulus | Lulus | Lulus | Teruji di VPS bersih |
+| Ubuntu 22.04 | Lulus | Lulus | Lulus | Teruji di VPS bersih (sertifikat ulang memakai Let's Encrypt staging karena rate limit domain uji) |
+| Ubuntu 24.04 | Lulus | Lulus | Lulus | Teruji di VPS bersih |
+| Ubuntu 26.04 | Lulus | Lulus | Lulus | Teruji di VPS bersih |
+| Debian 11 | Lulus | Lulus | Lulus | Teruji di VPS bersih; dukungan legacy, LTS reguler berakhir 31 Agustus 2026 |
+| Debian 12 | Lulus | Lulus | Lulus | Teruji di VPS bersih |
+| Debian 13 | Lulus | Lulus | Lulus | Teruji di VPS bersih |
+
+Pengujian fungsional di Debian 11: akun SSH (port 22/2253/40000) dan TCP forwarding, VMess/VLESS/Trojan WS+TLS, API create/status/renew/delete, validasi konfigurasi Xray/Nginx/HAProxy/OpenSSH, jail Fail2ban sshd, menu status/restart, backup/restore, serta simulasi kegagalan updater (rollback berkas otomatis).
+
+Prasyarat: VPS amd64 bersih dengan systemd dan APT berfungsi, sertifikat CA, akses port 80 untuk penerbitan SSL, dan DNS domain mengarah ke VPS. Periksa Universe di Ubuntu. Jangan gunakan installer untuk upgrade distro.
+
+Ambil snapshot VPS dan pastikan konsol pemulihan tersedia. Jalankan installer atau updater terbaru dari direktori bersih. Jika checksum tidak cocok, jangan lewati validasi: ambil ulang seluruh revisi. Untuk pengembangan, jalankan `bash tests/test_os_compat.sh` setelah memperbarui SHA-256 skrip terkait di `update.sh`, kemudian `setup.sh`.
+
+Updater menyimpan salinan berkas kompatibilitas di `/root/.dynamic-compat.*` dan mencoba memulihkannya bila langkah wajib gagal. Cadangan ini bukan rollback paket, seluruh aplikasi, atau data pengguna. Bila akses atau layanan tidak pulih, gunakan konsol dan snapshot VPS. Uji koneksi SSH kedua, status layanan, jail SSH, API dan protokol yang diaktifkan sebelum dan setelah reboot.
+
+Catatan: `acme.sh` memakai Let's Encrypt produksi. Bila domain sudah mencapai rate limit Let's Encrypt, gunakan CA staging untuk pengujian atau tunggu jendela rate limit berakhir. Pesan kegagalan SSL tidak selalu berarti DNS/port 80 salah; periksa log `acme.sh`.
 
 <h2 align="center">Network VPN</h2>
 
@@ -37,15 +48,15 @@ PLEASE MAKE SURE YOUR DOMAIN SETTINGS IN YOUR CLOUDFLARE AS BELOW (SSL/TLS SETTI
 2. Enable SSL/TLS Recommender ✅
 3. Edge Certificates > Disable Always Use HTTPS (off)
 
-### ♠️rebuild deb 10 selain do
-
-<pre><code>curl -O https://raw.githubusercontent.com/bin456789/reinstall/main/reinstall.sh && bash reinstall.sh Debian 10 && reboot</code></pre>
 ### ♠️rebuild deb 11
 
 <pre><code>curl -O https://raw.githubusercontent.com/bin456789/reinstall/main/reinstall.sh && bash reinstall.sh Debian 11 && reboot</code></pre>
 ### ♠️rebuild deb 12
 
 <pre><code>curl -O https://raw.githubusercontent.com/bin456789/reinstall/main/reinstall.sh && bash reinstall.sh Debian 12 && reboot</code></pre>
+### ♠️rebuild deb 13
+
+<pre><code>curl -O https://raw.githubusercontent.com/bin456789/reinstall/main/reinstall.sh && bash reinstall.sh Debian 13 && reboot</code></pre>
 ### ♠️rebuild ubuntu 20.04
 
 <pre><code>curl -O https://raw.githubusercontent.com/bin456789/reinstall/main/reinstall.sh && bash reinstall.sh Ubuntu 20.04 && reboot</code></pre>
@@ -55,6 +66,9 @@ PLEASE MAKE SURE YOUR DOMAIN SETTINGS IN YOUR CLOUDFLARE AS BELOW (SSL/TLS SETTI
 ### ♠️rebuild ubuntu 24
 
 <pre><code>curl -O https://raw.githubusercontent.com/bin456789/reinstall/main/reinstall.sh && bash reinstall.sh Ubuntu 24.04 && reboot</code></pre>
+### ♠️rebuild ubuntu 26
+
+<pre><code>curl -O https://raw.githubusercontent.com/bin456789/reinstall/main/reinstall.sh && bash reinstall.sh Ubuntu 26.04 && reboot</code></pre>
 
 ♦️ Installation Link <br>
 

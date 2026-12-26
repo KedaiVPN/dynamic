@@ -1,4 +1,5 @@
 #!/bin/bash
+source /usr/local/lib/dynamic/osCompat.sh || exit 1
 BIBlack='\033[1;90m'      # Black
 BIRed='\033[1;91m'        # Red
 BIGreen='\033[1;92m'      # Green
@@ -80,14 +81,6 @@ green() { echo -e "\\033[32;1m${*}\\033[0m"; }
 red() { echo -e "\\033[31;1m${*}\\033[0m"; }
 
 clear && printf '\033[3J'
-if [[ -e /etc/debian_version ]]; then
-	source /etc/os-release
-	OS=$ID # debian or ubuntu
-elif [[ -e /etc/centos-release ]]; then
-	source /etc/os-release
-	OS=centos
-fi
-
 echo "Installing vnStat"
 echo "Progress..."
 sleep 2
@@ -147,48 +140,45 @@ apt_with_retry() {
     return 1
 }
 
-if ! command -v gcc >/dev/null 2>&1 || ! command -v make >/dev/null 2>&1 || [ ! -f /usr/include/sqlite3.h ]; then
-    apt_with_retry update -y >/dev/null 2>&1 || true
-    apt_with_retry install -y build-essential libsqlite3-dev >/dev/null 2>&1 || true
-fi
-
-/etc/init.d/vnstat restart >/dev/null 2>&1 || true
-vnstat_downloaded=0
-for vn_attempt in 1 2 3 4 5; do
-    rm -f vnstat-2.6.tar.gz
-    if download_with_retry "https://github.com/NevermoreSSH/vnstat/releases/download/vnstat/vnstat-2.6.tar.gz" "vnstat-2.6.tar.gz" 3 2 && tar -tzf vnstat-2.6.tar.gz >/dev/null 2>&1; then
-        vnstat_downloaded=1
-        break
-    fi
-    sleep 2
-done
-if [ "$vnstat_downloaded" -eq 1 ]; then
-    tar zxvf vnstat-2.6.tar.gz
-    cd vnstat-2.6
-    if ./configure --prefix=/usr --sysconfdir=/etc >/dev/null 2>&1 && make >/dev/null 2>&1 && make install >/dev/null 2>&1; then
-        cd
-        vnstat -u -i "$NET" >/dev/null 2>&1 || true
-        sed -i 's/Interface "'""eth0""'"/Interface "'""$NET""'"/g' /etc/vnstat.conf 2>/dev/null || true
-        chown vnstat:vnstat /var/lib/vnstat -R 2>/dev/null || true
-    else
-        cd
-        apt_with_retry update -y >/dev/null 2>&1 || true
-        apt_with_retry install -y vnstat || true
-    fi
+if os_package_available vnstat; then
+    os_install_required vnstat || exit 1
 else
-    apt_with_retry update -y >/dev/null 2>&1 || true
-    apt_with_retry install -y vnstat || true
+    os_install_required build-essential libsqlite3-dev || exit 1
+    vnstat_downloaded=0
+    for vn_attempt in 1 2 3 4 5; do
+        rm -f vnstat-2.6.tar.gz
+        if download_with_retry "https://github.com/NevermoreSSH/vnstat/releases/download/vnstat/vnstat-2.6.tar.gz" "vnstat-2.6.tar.gz" 3 2 && tar -tzf vnstat-2.6.tar.gz >/dev/null 2>&1; then
+            vnstat_downloaded=1
+            break
+        fi
+        sleep 2
+    done
+    if [ "$vnstat_downloaded" -eq 1 ]; then
+        tar zxvf vnstat-2.6.tar.gz
+        cd vnstat-2.6
+        if ./configure --prefix=/usr --sysconfdir=/etc >/dev/null 2>&1 && make >/dev/null 2>&1 && make install >/dev/null 2>&1; then
+            cd
+            vnstat -u -i "$NET" >/dev/null 2>&1 || true
+            sed -i 's/Interface "'""eth0""'"/Interface "'""$NET""'"/g' /etc/vnstat.conf 2>/dev/null || true
+            chown vnstat:vnstat /var/lib/vnstat -R 2>/dev/null || true
+        else
+            cd
+            apt_with_retry update -y >/dev/null 2>&1 || true
+            os_install_required vnstat || exit 1
+        fi
+    else
+        apt_with_retry update -y >/dev/null 2>&1 || true
+        os_install_required vnstat || exit 1
+    fi
 fi
 if ! command -v vnstat >/dev/null 2>&1; then
     echo "Gagal menginstall vnstat"
     exit 1
 fi
-systemctl enable vnstat >/dev/null 2>&1 || true
-/etc/init.d/vnstat restart >/dev/null 2>&1 || systemctl restart vnstat >/dev/null 2>&1 || true
-rm -f /root/vnstat-2.6.tar.gz >/dev/null 2>&1
-rm -rf /root/vnstat-2.6 >/dev/null 2>&1
+systemctl enable vnstat && os_service_restart vnstat || exit 1
 
 yellow() { echo -e "\\033[33;1m${*}\\033[0m"; }
 yellow "vnStat successfully installed..."
 sleep 3
 clear && printf '\033[3J'
+exit 0

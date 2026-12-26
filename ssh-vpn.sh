@@ -1,4 +1,5 @@
 #!/bin/bash
+source /usr/local/lib/dynamic/osCompat.sh || exit 1
 # =========================================
 # Quick Setup | Script Setup Manager
 # Edition : Stable Edition V1.0
@@ -265,6 +266,10 @@ sleep 1
 echo -e "[ ${green}INFO$NC ] Set zona local time to Asia/Jakarta GMT+7"
 ln -fs /usr/share/zoneinfo/Asia/Jakarta /etc/localtime
 
+ssh_files=(/etc/ssh/sshd_config /etc/ssh/sshd_config.d/60-cloudimg-settings.conf)
+os_snapshot "${ssh_files[@]}" || exit 1
+trap 'if (( $? != 0 )); then os_restore "${ssh_files[@]}"; fi' EXIT
+
 # set locale
 sed -i 's/AcceptEnv/#AcceptEnv/g' /etc/ssh/sshd_config
 
@@ -319,10 +324,11 @@ systemctl enable --now badvpn-udpgw@7100 badvpn-udpgw@7200 badvpn-udpgw@7300 >/d
 systemctl restart rc-local.service >/dev/null 2>&1 || true
 
 # /etc/ssh/sshd_config
-sed -i 's/Port 22/Port 22/g' /etc/ssh/sshd_config
-sed -i '/Port 22/a Port 2253' /etc/ssh/sshd_config
-echo "Port 22" >> /etc/ssh/sshd_config
-echo "Port 40000" >> /etc/ssh/sshd_config
+for ssh_port in 22 2253 40000; do
+    if ! grep -Eiq "^[[:space:]]*Port[[:space:]]+$ssh_port([[:space:]]|$)" /etc/ssh/sshd_config; then
+        sed -i "1iPort $ssh_port" /etc/ssh/sshd_config || exit 1
+    fi
+done
 echo "X11Forwarding yes" >> /etc/ssh/sshd_config
 echo "AllowTcpForwarding yes" >> /etc/ssh/sshd_config
 echo "PermitRootLogin yes" >> /etc/ssh/sshd_config
@@ -361,14 +367,12 @@ if ! grep -qE '^[[:space:]]*TCPKeepAlive[[:space:]]+yes' /etc/ssh/sshd_config; t
     printf 'TCPKeepAlive yes\n' >> /etc/ssh/sshd_config
 fi
 
-systemctl daemon-reload >/dev/null 2>&1
-systemctl start ssh >/dev/null 2>&1
-systemctl restart ssh >/dev/null 2>&1
+os_apply_ssh || exit 1
 
 # install dropbear
 sleep 1
 echo -e "[ ${green}INFO$NC ] Settings Dropbear"
-if ! dpkg -s dropbear >/dev/null 2>&1 || [ ! -x /usr/sbin/dropbear ] || [ ! -f /etc/init.d/dropbear ]; then
+if ! dpkg -s dropbear >/dev/null 2>&1 || [ ! -x /usr/sbin/dropbear ]; then
     echo -e "[ ${green}INFO$NC ] Paket dropbear belum terpasang, menginstall dropbear..."
     apt_with_retry update -y >/dev/null 2>&1 || true
     if ! apt_with_retry install -y dropbear; then
@@ -386,7 +390,7 @@ END
 systemctl unmask dropbear >/dev/null 2>&1 || true
 systemctl daemon-reload >/dev/null 2>&1
 systemctl enable dropbear >/dev/null 2>&1
-systemctl restart dropbear >/dev/null 2>&1 || /etc/init.d/dropbear restart >/dev/null 2>&1 || true
+os_service_restart dropbear || exit 1
 cekker=$(cat /etc/shells | grep -w "/bin/false")
 if [[ "$cekker" = "/bin/false" ]];then
 echo -ne
@@ -397,13 +401,7 @@ fi
 
 # Install Stunnel4
 cd /root/
-killall -9 stunnel4 >/dev/null 2>&1
-killall -9 stunnel5 >/dev/null 2>&1
-killall -9 stunnel >/dev/null 2>&1
-
-# Install stunnel package and clean old certs
-apt_with_retry -f install -y >/dev/null 2>&1 || true
-apt_with_retry install -y stunnel4
+os_install_required stunnel4 || exit 1
 mkdir -p /etc/stunnel
 rm -f /etc/stunnel/stunnel.conf
 
@@ -411,7 +409,7 @@ rm -f /etc/stunnel/stunnel.conf
 openssl req -new -newkey rsa:2048 -days 3650 -nodes -x509 \
     -subj "/C=ID/ST=Indonesia/L=Jakarta/O=VPN/OU=Premium/CN=Vpn-Premium" \
     -keyout /etc/stunnel/stunnel.pem \
-    -out /etc/stunnel/stunnel.pem >/dev/null 2>&1
+    -out /etc/stunnel/stunnel.pem >/dev/null 2>&1 || exit 1
 chmod 600 /etc/stunnel/stunnel.pem
 
 # Download Config Stunnel4
@@ -438,14 +436,16 @@ connect = 127.0.0.1:1194
 END
 
 # Konfigurasi Stunnel4
-sed -i 's/ENABLED=0/ENABLED=1/g' /etc/default/stunnel4
-systemctl daemon-reload >/dev/null 2>&1
-systemctl stop stunnel4 >/dev/null 2>&1
-systemctl enable stunnel4 >/dev/null 2>&1
-systemctl start stunnel4 >/dev/null 2>&1
-systemctl restart stunnel4 >/dev/null 2>&1
+if [[ -f /etc/default/stunnel4 ]]; then
+    sed -i 's/ENABLED=0/ENABLED=1/g' /etc/default/stunnel4
+fi
+systemctl daemon-reload || exit 1
+stunnel_unit=$(os_unit stunnel4)
+if [[ $stunnel_unit == stunnel@stunnel.service ]]; then
+    sed -i '1iforeground = yes' /etc/stunnel/stunnel.conf || exit 1
+fi
+systemctl enable "$stunnel_unit" && os_service_restart stunnel4 || exit 1
 
-# Install bbr
 sleep 1
 echo -e "[ ${green}INFO$NC ] Install bbr"
 #Optimasi Speed Mod By Kedai SSH
@@ -564,7 +564,7 @@ fi
 if [ ! -d /etc/fail2ban ] || ! command -v fail2ban-server >/dev/null 2>&1; then
     echo -e "[ ${green}INFO$NC ] Paket fail2ban belum terpasang, menginstall fail2ban & python3-systemd..."
     apt_with_retry update -y >/dev/null 2>&1 || true
-    apt_with_retry install -y fail2ban python3-systemd python3-pyinotify whois || true
+    apt_with_retry install -y fail2ban python3-systemd python3-pyinotify whois || exit 1
 fi
 if [ -d /etc/fail2ban ]; then
     if ! python3 -c "import systemd.journal" >/dev/null 2>&1; then
@@ -628,8 +628,9 @@ chmod +x /etc/issue.net
 sed -i '/Banner \/etc\/issue.net/d' /etc/ssh/sshd_config
 echo "Banner /etc/issue.net" >> /etc/ssh/sshd_config
 
-systemctl restart ssh >/dev/null 2>&1 || systemctl restart sshd >/dev/null 2>&1 || true
-systemctl restart dropbear >/dev/null 2>&1 || /etc/init.d/dropbear restart >/dev/null 2>&1 || true
+sshd -t && systemctl reload ssh.service || exit 1
+trap - EXIT
+os_service_restart dropbear || exit 1
 
 # Blokir Torrent
 echo -e "[ ${green}INFO$NC ] Set iptables"
@@ -671,31 +672,33 @@ fi
 # finishing
 cd
 echo -e "[ ${green}ok${NC} ] Restarting services"
-/etc/init.d/cron restart >/dev/null 2>&1
+os_service_restart cron || exit 1
 sleep 1
 echo -e "[ ${green}ok${NC} ] Restarting cron"
-/etc/init.d/ssh restart >/dev/null 2>&1
+sshd -t && systemctl reload ssh.service || exit 1
 sleep 1
 echo -e "[ ${green}ok${NC} ] Restarting ssh"
-systemctl restart dropbear >/dev/null 2>&1 || /etc/init.d/dropbear restart >/dev/null 2>&1
+os_service_restart dropbear || exit 1
 sleep 1
 echo -e "[ ${green}ok${NC} ] Restarting dropbear"
 systemctl restart ws-stunnel >/dev/null 2>&1
 sleep 1
 echo -e "[ ${green}ok${NC} ] Restarting ws-stunnel"
-systemctl restart fail2ban >/dev/null 2>&1 || /etc/init.d/fail2ban restart >/dev/null 2>&1
+os_service_restart fail2ban || exit 1
 sleep 1
 echo -e "[ ${green}ok${NC} ] Restarting fail2ban"
-/etc/init.d/stunnel4 restart >/dev/null 2>&1
+os_service_restart stunnel4 || exit 1
 sleep 1
 echo -e "[ ${green}ok${NC} ] Restarting stunnel4"
-systemctl restart vnstat >/dev/null 2>&1 || /etc/init.d/vnstat restart >/dev/null 2>&1
+os_service_restart vnstat || exit 1
 sleep 1
 echo -e "[ ${green}ok${NC} ] Restarting vnstat"
 # Memberi waktu agar backend server naik sebelum haproxy mengaksesnya
 sleep 2
-systemctl restart haproxy >/dev/null 2>&1
-echo -e "[ ${green}ok${NC} ] Restarting HAProxy"
+if command -v haproxy >/dev/null && [[ -s /etc/haproxy/haproxy.cfg ]]; then
+    os_service_restart haproxy || exit 1
+    echo -e "[ ${green}ok${NC} ] Restarting HAProxy"
+fi
 systemctl restart badvpn-udpgw@7100 badvpn-udpgw@7200 badvpn-udpgw@7300 >/dev/null 2>&1
 history -c
 echo "unset HISTFILE" >> /etc/profile
@@ -708,4 +711,4 @@ sleep 5
 clear && printf '\033[3J'
 rm -fr /root/key.pem >/dev/null 2>&1
 rm -fr /root/cert.pem >/dev/null 2>&1
-rm -fr /root/ssh-vpn.sh >/dev/null 2>&1�
+rm -fr /root/ssh-vpn.sh >/dev/null 2>&1

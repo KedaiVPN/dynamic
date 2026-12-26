@@ -1,4 +1,5 @@
 #!/bin/bash
+source /usr/local/lib/dynamic/osCompat.sh || exit 1
 # =========================================
 # Quick Setup | Script Setup Manager
 # Edition : Stable Edition V1.0
@@ -139,19 +140,20 @@ sleep 1
 export DEBIAN_FRONTEND=noninteractive
 echo iptables-persistent iptables-persistent/autosave_v4 boolean true | debconf-set-selections
 echo iptables-persistent iptables-persistent/autosave_v6 boolean true | debconf-set-selections
-apt_with_retry install -y iptables iptables-persistent || true
-apt_with_retry install -y curl socat xz-utils wget apt-transport-https gnupg gnupg2 dnsutils lsb-release || true
-apt_with_retry install -y socat cron bash-completion ntpdate || true
-#ntpdate pool.ntp.org
-ntpdate -u pool.ntp.org
-apt_with_retry install -y chrony || true
+os_install_required iptables iptables-persistent curl socat xz-utils wget gnupg dnsutils \
+    lsb-release cron ntpdate chrony pwgen openssl netcat unzip python3 make git || exit 1
+command -v dig >/dev/null && command -v nc >/dev/null || exit 1
+if command -v ntpdate >/dev/null; then
+    ntpdate -u pool.ntp.org || echo 'Sinkronisasi dilanjutkan oleh chrony.' >&2
+elif command -v ntpsec-ntpdate >/dev/null; then
+    ntpsec-ntpdate -u pool.ntp.org || echo 'Sinkronisasi dilanjutkan oleh chrony.' >&2
+fi
 timedatectl set-ntp true
 #systemctl enable chronyd && systemctl restart chronyd
-systemctl enable chrony && systemctl restart chrony
+systemctl enable chrony && os_service_restart chrony || exit 1
 timedatectl set-timezone Asia/Jakarta
 #chronyc sourcestats -v
 #chronyc tracking -v
-apt_with_retry install -y curl pwgen openssl netcat cron unzip python3 || true
 
 # Make Folder & Log XRay & Log Trojan
 rm -fr /var/log/xray
@@ -189,47 +191,25 @@ chmod -R 755 /var/log/xray
 
 # Install Wondershaper
 cd /root/
-apt_with_retry install -y wondershaper make git || true
-git clone https://github.com/magnific0/wondershaper.git >/dev/null 2>&1 || true
-if [ -d wondershaper ]; then
-    cd wondershaper
-    make install >/dev/null 2>&1 || true
-    cd
+if ! command -v wondershaper >/dev/null; then
+    os_install_optional wondershaper
 fi
-rm -fr /root/wondershaper
+if ! command -v wondershaper >/dev/null || ! wondershaper -h 2>&1 | grep -q -- '-a'; then
+    workdir=$(mktemp -d) || exit 1
+    if ! git clone https://github.com/magnific0/wondershaper.git "$workdir" ||
+       ! make -C "$workdir" install || ! command -v wondershaper >/dev/null; then
+        echo 'Wondershaper tidak tersedia; fitur limit kecepatan belum siap.' >&2
+    fi
+    rm -rf -- "$workdir"
+fi
 echo > /home/limit
 
-# nginx for debian & ubuntu
 install_ssl(){
-    if [ -f "/usr/bin/apt-get" ];then
-            isDebian=`cat /etc/issue|grep Debian`
-            if [ "$isDebian" != "" ];then
-                    apt_with_retry install -y nginx certbot || true
-                    sleep 3s
-            else
-                    apt_with_retry install -y nginx certbot || true
-                    sleep 3s
-            fi
-    else
-        yum install -y nginx certbot
-        sleep 3s
-    fi
-
+    os_install_required nginx certbot || return 1
+    sleep 3s
     systemctl stop nginx.service
-
-    if [ -f "/usr/bin/apt-get" ];then
-            isDebian=`cat /etc/issue|grep Debian`
-            if [ "$isDebian" != "" ];then
-                    echo "A" | certbot certonly --renew-by-default --register-unsafely-without-email --standalone -d $domain
-                    sleep 3s
-            else
-                    echo "A" | certbot certonly --renew-by-default --register-unsafely-without-email --standalone -d $domain
-                    sleep 3s
-            fi
-    else
-        echo "Y" | certbot certonly --renew-by-default --register-unsafely-without-email --standalone -d $domain
-        sleep 3s
-    fi
+    echo "A" | certbot certonly --renew-by-default --register-unsafely-without-email --standalone -d "$domain"
+    sleep 3s
 }
 
 # Install HAProxy Config
@@ -348,7 +328,7 @@ backend ssh_backend
 EOF
 
 # install nginx (sudah diinstall di atas saat certbot)
-apt_with_retry install -y nginx >/dev/null 2>&1 || true
+os_install_required nginx || exit 1
 cd
 # wget -q -O /etc/nginx/nginx.conf "https://raw.githubusercontent.com/KedaiVPN/dynamic/main/nginx.conf"
 # Embed nginx.conf with Proxy Protocol support for Xray frontend
@@ -521,7 +501,7 @@ rm -fr /etc/nginx/sites-enabled/default
 rm -fr /etc/nginx/sites-available/default
 
 # Install HAProxy only after PEM certificates are generated to prevent crash loops
-apt_with_retry -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" install -f -y haproxy || true
+apt_with_retry -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" install -f -y haproxy || exit 1
 
 # Fix HAProxy Service agar tidak gampang crash-loop "Start request repeated too quickly"
 mkdir -p /etc/systemd/system/haproxy.service.d
@@ -898,6 +878,7 @@ location ^~ /api/monitoring/stream {
     }
 }
 EOF
+os_nginx_http2 /etc/nginx/conf.d/xray.conf || exit 1
 #pw sodosok
 openssl rand -base64 16 > /etc/xray/passwd
 bijikk=$(openssl rand -base64 16 )
@@ -1236,15 +1217,13 @@ systemctl restart xray >/dev/null 2>&1
 echo -e "[ ${GREEN}ok${NC} ] Enable & Start & Restart & Nginx"
 systemctl daemon-reload >/dev/null 2>&1
 systemctl enable nginx >/dev/null 2>&1
-systemctl start nginx >/dev/null 2>&1
-systemctl restart nginx >/dev/null 2>&1
+os_service_restart nginx || exit 1
 
 echo -e "[ ${GREEN}ok${NC} ] Enable & Start & Restart & HAProxy"
 sleep 2 # Jeda supaya Nginx tidak membajak port saat instalasi
 systemctl daemon-reload >/dev/null 2>&1
 systemctl enable haproxy >/dev/null 2>&1
-systemctl start haproxy >/dev/null 2>&1
-if ! systemctl restart haproxy; then
+if ! os_service_restart haproxy; then
     echo -e "${EROR} HAProxy gagal start. Cek: systemctl status haproxy"
     echo -e "${EROR} Penyebab umum: /etc/xray/xray.pem tidak ada atau tidak valid."
     exit 1
@@ -1277,13 +1256,13 @@ sleep 1
 echo -e "[ ${GREEN}ok${NC} ] Restart & Xray & Nginx & ws-stunnel & dropbear"
 systemctl daemon-reload >/dev/null 2>&1
 systemctl restart xray >/dev/null 2>&1
-systemctl restart nginx >/dev/null 2>&1
+os_service_restart nginx || exit 1
 systemctl restart ws-stunnel >/dev/null 2>&1
 systemctl restart dropbear >/dev/null 2>&1
 
 sleep 2 # Beri waktu agar backend siap
 echo -e "[ ${GREEN}ok${NC} ] Restart HAProxy"
-if ! systemctl restart haproxy; then
+if ! os_service_restart haproxy; then
     echo -e "${EROR} HAProxy gagal start setelah semua service dijalankan."
     exit 1
 fi
@@ -1308,6 +1287,7 @@ sleep 3
 if ! systemctl is-active --quiet xray; then
     echo -e "${RED}ERROR: Xray failed to start! Checking logs...${NC}"
     journalctl -u xray --no-pager -n 20
+    exit 1
 else
     echo -e "${GREEN}SUCCESS: Xray is running.${NC}"
 fi

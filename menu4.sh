@@ -116,6 +116,11 @@ collect_menu_service_status() {
     svc="${spec%%:*}"
     label="${spec#*:}"
     state="$(_menu_svc_active_state "$svc")"
+    if [[ $state != active && $svc == ssh.service ]]; then
+      state="$(_menu_svc_active_state ssh.socket)"
+    elif [[ $state != active && $svc == stunnel4.service ]]; then
+      state="$(_menu_svc_active_state stunnel@stunnel.service)"
+    fi
     if [[ "$state" != "active" ]]; then
       MENU_ERROR_SERVICES+=("$label")
     fi

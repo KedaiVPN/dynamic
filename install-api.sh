@@ -1,4 +1,5 @@
 #!/bin/bash
+source /usr/local/lib/dynamic/osCompat.sh || exit 1
 # Install API Backend and Modules
 # Updated to download dependencies directly
 
@@ -64,16 +65,7 @@ apt_with_retry() {
 
 # 1. Install Dependencies
 echo "Installing Node.js and dependencies..."
-if ! command -v node &> /dev/null; then
-    download_with_retry "https://deb.nodesource.com/setup_22.x" "/tmp/nodesource_setup_22.x"
-    bash /tmp/nodesource_setup_22.x
-    rm -f /tmp/nodesource_setup_22.x
-    apt_with_retry install -y nodejs
-fi
-
-if ! command -v npm &> /dev/null; then
-    apt_with_retry install -y npm
-fi
+os_ensure_node || exit 1
 
 # Shared expiry and Xray API helpers are used by create/renew/delete/trial modules.
 mkdir -p /usr/lib

@@ -21,54 +21,6 @@ fi
 
 echo -e "[ ${GREEN}INFO${NC} ] Memulai Update..."
 
-# 1. Update Timezone ke Asia/Jakarta
-echo -e "[ ${GREEN}INFO${NC} ] Mengatur Timezone ke Asia/Jakarta..."
-timedatectl set-timezone Asia/Jakarta
-ln -fs /usr/share/zoneinfo/Asia/Jakarta /etc/localtime
-
-# 1.5 Update cron job xp_otm
-echo -e "[ ${GREEN}INFO${NC} ] Memastikan cron job auto-delete (xp_otm) terpasang..."
-cat > /etc/cron.d/xp_otm <<-END
-SHELL=/bin/sh
-PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
-* * * * * root /usr/bin/xp
-END
-chmod 644 /etc/cron.d/xp_otm
-
-# Clear only Xray bandwidth-lock history at 07:00. Keep SSH lock history intact.
-cat > /etc/cron.d/clear-xray-limit <<-END
-SHELL=/bin/sh
-PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
-0 7 * * * root : > /root/log-xray-limit.txt
-END
-chmod 644 /etc/cron.d/clear-xray-limit
-
-# Ensure Xray AutoLock Multi-Login IP is initialized and active by default (5 minutes)
-mkdir -p /etc/xray/limit
-touch /etc/xray/limit/ip-vmess /etc/xray/limit/ip-vless /etc/xray/limit/ip-trojan
-touch /etc/xray/limit/iplock-vmess /etc/xray/limit/iplock-vless /etc/xray/limit/iplock-trojan
-touch /etc/xray/limit/warn-vmess /etc/xray/limit/warn-vless /etc/xray/limit/warn-trojan
-touch /etc/xray/limit/lastunlock-vmess /etc/xray/limit/lastunlock-vless /etc/xray/limit/lastunlock-trojan
-if [ ! -f /etc/xray/autolock-duration.conf ] || ! grep -qE '^[0-9]+$' /etc/xray/autolock-duration.conf; then
-    echo "5" > /etc/xray/autolock-duration.conf
-fi
-if [ ! -f /etc/xray/autolock-mode.conf ] || ! grep -qE '^(balanced|strict)$' /etc/xray/autolock-mode.conf; then
-    echo "balanced" > /etc/xray/autolock-mode.conf
-fi
-if [ ! -f /etc/xray/autolock-disabled ] && [ ! -f /etc/cron.d/xray-iplock ]; then
-    cat > /etc/cron.d/xray-iplock <<-END
-SHELL=/bin/sh
-PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
-* * * * * root /usr/bin/xray-iplock
-END
-    chmod 644 /etc/cron.d/xray-iplock
-fi
-
-# 2. Download Script Baru
-REPO="https://raw.githubusercontent.com/KedaiVPN/dynamic/main"
-
-echo -e "[ ${GREEN}INFO${NC} ] Mendownload script yang termasuk dalam daftar update..."
-
 download_with_retry() {
     local url="$1"
     local dest="$2"
@@ -124,6 +76,101 @@ apt_with_retry() {
     return 1
 }
 
+[[ $EUID == 0 ]] || exit 1
+OS_MODE=update
+if ! command -v curl >/dev/null || [[ ! -s /etc/ssl/certs/ca-certificates.crt ]]; then
+    [[ -d /run/systemd/system && $(dpkg --print-architecture) == amd64 ]] || exit 1
+    apt_with_retry update && apt_with_retry install -y ca-certificates curl wget || exit 1
+fi
+export HOME="${HOME:-/root}"
+OS_SOURCE=''
+if [[ -f ${BASH_SOURCE[0]:-} ]]; then
+    OS_SOURCE=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P) || exit 1
+fi
+OS_STAGE=$(mktemp -d /root/.dynamic-stage.XXXXXX) || exit 1
+trap 'rm -rf -- "$OS_STAGE"' EXIT
+OS_LIB=/usr/local/lib/dynamic/osCompat.sh
+OS_DIGEST=d33533c54359db0509329530fc8c7a79fd4f3d3ced4aabc036e9b5f9d6a09669
+if [[ -n $OS_SOURCE && -f $OS_SOURCE/osCompat.sh ]]; then
+    cp "$OS_SOURCE/osCompat.sh" "$OS_STAGE/osCompat.sh" || exit 1
+elif [[ -f $OS_LIB && $(sha256sum "$OS_LIB" | cut -d' ' -f1) == "$OS_DIGEST" ]]; then
+    cp "$OS_LIB" "$OS_STAGE/osCompat.sh" || exit 1
+else
+    download_with_retry https://raw.githubusercontent.com/KedaiVPN/dynamic/main/osCompat.sh "$OS_STAGE/osCompat.sh" || exit 1
+fi
+printf '%s  %s\n' "$OS_DIGEST" "$OS_STAGE/osCompat.sh" | sha256sum -c --status && bash -n "$OS_STAGE/osCompat.sh" || {
+    echo 'osCompat.sh tidak cocok. Gunakan installer dan helper dari revisi yang sama.' >&2
+    exit 1
+}
+source "$OS_STAGE/osCompat.sh" && os_preflight || exit 1
+os_stage_scripts \
+    menu4.sh:ae86dc257132987666b9690011b3f5d62aac5c23cda326f0a0d77c7e93b904af \
+    cek-lisensi.sh:995279d2c15322de1c23a8c7bcef5c55177a28325f39b555d4260465324a0ecb \
+    running.sh:be034fde2d704c149309c93b32d8066de8770bbca99089b44dde9a404e1ff74b \
+    restart.sh:b6b47f69494b15b5078b63b4e4b5bfce110df624f74836cce4d83a48c2eee143 \
+    install-api.sh:64f8eac857e7b26b636c50459fa9ea3510a3c7d6090f1a7fed65dad5a154a95c || exit 1
+os_files=(/usr/bin/menu /usr/local/bin/cek-lisensi "$OS_LIB" /usr/bin/running /usr/bin/restart /usr/bin/install-api /usr/bin/update
+    /etc/default/dropbear /etc/haproxy/haproxy.cfg /etc/systemd/system/haproxy.service.d/override.conf
+    /etc/ssh/sshd_config /etc/ssh/sshd_config.d/60-cloudimg-settings.conf /etc/fail2ban/jail.local
+    /etc/nginx/conf.d/00-realip-cf.conf /etc/nginx/conf.d/xray.conf /etc/nginx/conf.d/xray-custom-paths.inc
+    /etc/nevermore-api/node/server.js /etc/nevermore-api/node/package.json /etc/nevermore-api/node/package-lock.json)
+os_snapshot "${os_files[@]}" || exit 1
+OS_COMMITTED=0
+trap 'if [[ $OS_COMMITTED == 0 ]]; then os_restore "${os_files[@]}"; fi; rm -rf -- "$OS_STAGE"' EXIT
+mkdir -p /usr/local/lib/dynamic && os_publish osCompat.sh "$OS_LIB" 644 || exit 1
+os_publish install-api.sh /usr/bin/install-api 755 || exit 1
+os_ensure_node || exit 1
+
+# 1. Update Timezone ke Asia/Jakarta
+echo -e "[ ${GREEN}INFO${NC} ] Mengatur Timezone ke Asia/Jakarta..."
+timedatectl set-timezone Asia/Jakarta
+ln -fs /usr/share/zoneinfo/Asia/Jakarta /etc/localtime
+
+# 1.5 Update cron job xp_otm
+echo -e "[ ${GREEN}INFO${NC} ] Memastikan cron job auto-delete (xp_otm) terpasang..."
+cat > /etc/cron.d/xp_otm <<-END
+SHELL=/bin/sh
+PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
+* * * * * root /usr/bin/xp
+END
+chmod 644 /etc/cron.d/xp_otm
+
+# Clear only Xray bandwidth-lock history at 07:00. Keep SSH lock history intact.
+cat > /etc/cron.d/clear-xray-limit <<-END
+SHELL=/bin/sh
+PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
+0 7 * * * root : > /root/log-xray-limit.txt
+END
+chmod 644 /etc/cron.d/clear-xray-limit
+
+# Ensure Xray AutoLock Multi-Login IP is initialized and active by default (5 minutes)
+mkdir -p /etc/xray/limit
+touch /etc/xray/limit/ip-vmess /etc/xray/limit/ip-vless /etc/xray/limit/ip-trojan
+touch /etc/xray/limit/iplock-vmess /etc/xray/limit/iplock-vless /etc/xray/limit/iplock-trojan
+touch /etc/xray/limit/warn-vmess /etc/xray/limit/warn-vless /etc/xray/limit/warn-trojan
+touch /etc/xray/limit/lastunlock-vmess /etc/xray/limit/lastunlock-vless /etc/xray/limit/lastunlock-trojan
+if [ ! -f /etc/xray/autolock-duration.conf ] || ! grep -qE '^[0-9]+$' /etc/xray/autolock-duration.conf; then
+    echo "5" > /etc/xray/autolock-duration.conf
+fi
+if [ ! -f /etc/xray/autolock-mode.conf ] || ! grep -qE '^(balanced|strict)$' /etc/xray/autolock-mode.conf; then
+    echo "balanced" > /etc/xray/autolock-mode.conf
+fi
+if [ ! -f /etc/xray/autolock-disabled ] && [ ! -f /etc/cron.d/xray-iplock ]; then
+    cat > /etc/cron.d/xray-iplock <<-END
+SHELL=/bin/sh
+PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
+* * * * * root /usr/bin/xray-iplock
+END
+    chmod 644 /etc/cron.d/xray-iplock
+fi
+
+# 2. Download Script Baru
+REPO="https://raw.githubusercontent.com/KedaiVPN/dynamic/main"
+
+echo -e "[ ${GREEN}INFO${NC} ] Mendownload script yang termasuk dalam daftar update..."
+
+
+
 # Static update list. Files not listed here are intentionally left untouched.
 # Download, validate Bash syntax, then atomically replace the installed file.
 update_local_script() {
@@ -132,6 +179,19 @@ update_local_script() {
     local kind="${3:-bash}"
     local tmp_file
 
+    case "$script_name" in
+        update.sh)
+            if [[ -f $UPDATE_SCRIPT_PATH ]]; then
+                cp "$UPDATE_SCRIPT_PATH" "$OS_STAGE/update.sh" && bash -n "$OS_STAGE/update.sh" || return 1
+                os_publish update.sh "$target_file" 755
+                return $?
+            fi
+            ;;
+        running.sh|restart.sh|menu4.sh|cek-lisensi.sh)
+            os_publish "$script_name" "$target_file" 755
+            return $?
+            ;;
+    esac
     tmp_file=$(mktemp "${target_file}.update.XXXXXX")
     if ! download_with_retry "${REPO}/${script_name}?v=$(date +%s)" "$tmp_file" || [ ! -s "$tmp_file" ]; then
         rm -f "$tmp_file"
@@ -245,7 +305,7 @@ update_local_script "menu-ssh.sh" "/usr/bin/menu-ssh" || true
 update_local_script "tendang.sh" "/usr/bin/tendang" || true
 update_local_script "xray-limit.sh" "/usr/bin/xray-limit" || true
 update_local_script "xray-iplock.sh" "/usr/bin/xray-iplock" || true
-update_local_script "menu4.sh" "/usr/bin/menu" || true
+update_local_script "menu4.sh" "/usr/bin/menu" || exit 1
 update_local_script "custom-path.sh" "/usr/bin/custom-path" || true
 
 # Refresh all other account creators, menus, and utilities so branding & URLs are fully synced
@@ -257,10 +317,10 @@ update_local_script "usernew.sh" "/usr/bin/usernew" || true
 update_local_script "menu-ss.sh" "/usr/bin/menu-ss" || true
 update_local_script "menu-socks.sh" "/usr/bin/menu-socks" || true
 update_local_script "autoreboot.sh" "/usr/bin/autoreboot" || true
-update_local_script "restart.sh" "/usr/bin/restart" || true
+update_local_script "restart.sh" "/usr/bin/restart" || exit 1
 update_local_script "clearlog.sh" "/usr/bin/clearlog" || true
 update_local_script "logcleaner.sh" "/usr/bin/cleaner" || true
-update_local_script "running.sh" "/usr/bin/running" || true
+update_local_script "running.sh" "/usr/bin/running" || exit 1
 update_local_script "cek-trafik.sh" "/usr/bin/cek-trafik" || true
 update_local_script "cek-bandwidth.sh" "/usr/bin/cek-bandwidth" || true
 update_local_script "cek-expired.sh" "/usr/bin/cek-expired" || true
@@ -276,10 +336,10 @@ update_local_script "dns.sh" "/usr/bin/dns" || true
 update_local_script "netf.sh" "/usr/bin/netf" || true
 update_local_script "bbr.sh" "/usr/bin/bbr" || true
 update_local_script "factory-reset.sh" "/usr/local/bin/factory-reset.sh" || true
-update_local_script "update.sh" "/usr/bin/update" || true
+update_local_script "update.sh" "/usr/bin/update" || exit 1
 # Licence lock script. Kept in the update list so a VPS that runs update.sh
 # receives the release that leaves haproxy, nginx and api-backend running.
-update_local_script "cek-lisensi.sh" "/usr/local/bin/cek-lisensi" || true
+update_local_script "cek-lisensi.sh" "/usr/local/bin/cek-lisensi" || exit 1
 
 update_slowdns_runtime() {
     local manager
@@ -353,15 +413,15 @@ sed -i '/root \/usr\/bin\/backup/d' /etc/crontab
 sed -i '/root reboot/d' /etc/crontab
 sed -i '/root \/usr\/bin\/reboot/d' /etc/crontab
 
-service cron restart >/dev/null 2>&1
-service cron reload >/dev/null 2>&1
+os_exim_loopback || echo "Peringatan: periksa konfigurasi loopback Exim4." >&2
+os_service_restart cron || exit 1
 
 echo -e "[ ${GREEN}INFO${NC} ] Menerapkan patch Dropbear & HAProxy..."
 # Fix Dropbear (install paket dropbear otomatis jika sebelumnya gagal terinstall)
-if ! dpkg -s dropbear >/dev/null 2>&1 || [ ! -x /usr/sbin/dropbear ] || [ ! -f /etc/init.d/dropbear ]; then
+if ! dpkg -s dropbear >/dev/null 2>&1 || [ ! -x /usr/sbin/dropbear ]; then
     echo -e "[ ${GREEN}INFO${NC} ] Dropbear belum terpasang, menginstall paket dropbear..."
     apt_with_retry update -y >/dev/null 2>&1 || true
-    apt_with_retry install -y dropbear || echo -e "[ ${RED}ERROR${NC} ] Gagal menginstall paket dropbear."
+    apt_with_retry install -y dropbear || exit 1
 fi
 cat > /etc/default/dropbear <<-END
 NO_START=0
@@ -373,20 +433,19 @@ END
 systemctl unmask dropbear >/dev/null 2>&1 || true
 systemctl daemon-reload >/dev/null 2>&1
 systemctl enable dropbear >/dev/null 2>&1
-systemctl restart dropbear >/dev/null 2>&1 || /etc/init.d/dropbear restart >/dev/null 2>&1 || true
+os_service_restart dropbear || exit 1
 
 # Ensure vnstat is installed if missing
 if ! command -v vnstat >/dev/null 2>&1; then
     echo -e "[ ${GREEN}INFO${NC} ] vnStat belum terpasang, menginstall paket vnstat..."
     apt_with_retry update -y >/dev/null 2>&1 || true
-    apt_with_retry install -y vnstat >/dev/null 2>&1 || true
+    os_install_required vnstat || exit 1
     systemctl enable vnstat >/dev/null 2>&1 || true
-    systemctl restart vnstat >/dev/null 2>&1 || true
+    os_service_restart vnstat || exit 1
 fi
 
 # Fix HAProxy
-systemctl stop nginx >/dev/null 2>&1
-apt_with_retry -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" install -f -y haproxy >/dev/null 2>&1 || true
+apt_with_retry -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" install -f -y haproxy || exit 1
 
 mkdir -p /run/haproxy
 chown -R haproxy:haproxy /run/haproxy 2>/dev/null || true
@@ -496,8 +555,7 @@ if download_with_retry "${REPO}/issue.net" "/etc/issue.net"; then
 fi
 sed -i '/Banner \/etc\/issue.net/d' /etc/ssh/sshd_config
 echo "Banner /etc/issue.net" >> /etc/ssh/sshd_config
-systemctl restart ssh >/dev/null 2>&1
-systemctl restart sshd >/dev/null 2>&1
+sshd -t && systemctl reload-or-restart ssh.service || exit 1
 
 # Fix TCP Kernel (Mencegah port exhaustion / time_wait numpuk)
 mkdir -p /etc/modules-load.d
@@ -729,8 +787,8 @@ if ! grep -qE '^[[:space:]]*TCPKeepAlive[[:space:]]+yes' /etc/ssh/sshd_config; t
     printf 'TCPKeepAlive yes\n' >> /etc/ssh/sshd_config
     sshd_needs_reload=1
 fi
-if [ "$sshd_needs_reload" -eq 1 ] && sshd -t >/dev/null 2>&1; then
-    systemctl reload ssh >/dev/null 2>&1 || systemctl restart ssh >/dev/null 2>&1 || systemctl restart sshd >/dev/null 2>&1 || true
+if [ "$sshd_needs_reload" -eq 1 ]; then
+    sshd -t && systemctl reload-or-restart ssh.service || exit 1
 fi
 
 # Limit systemd journal to 100MB and merge user-* journals into system.journal
@@ -757,7 +815,7 @@ fi
 if [ ! -d /etc/fail2ban ] || ! command -v fail2ban-server >/dev/null 2>&1; then
     echo -e "[ ${GREEN}INFO${NC} ] Fail2Ban belum terpasang, menginstall fail2ban & python3-systemd..."
     apt_with_retry update -y >/dev/null 2>&1 || true
-    apt_with_retry install -y fail2ban python3-systemd python3-pyinotify whois || echo -e "[ ${RED}ERROR${NC} ] Gagal menginstall paket fail2ban."
+    apt_with_retry install -y fail2ban python3-systemd python3-pyinotify whois || exit 1
 fi
 if [ -d /etc/fail2ban ]; then
     if ! python3 -c "import systemd.journal" >/dev/null 2>&1; then
@@ -779,7 +837,10 @@ backend = ${f2b_backend}
 F2BEOF
     systemctl unmask fail2ban >/dev/null 2>&1 || true
     systemctl enable fail2ban >/dev/null 2>&1 || true
-    systemctl restart fail2ban >/dev/null 2>&1 || /etc/init.d/fail2ban restart >/dev/null 2>&1 || true
+    os_service_restart fail2ban || exit 1
+else
+    echo "Konfigurasi Fail2ban tidak tersedia." >&2
+    exit 1
 fi
 
 # Fix Nginx Xray Routing Proxy (agar Vmess/Vless/Trojan bisa connect dari port 443 + forward real IP)
@@ -1052,6 +1113,7 @@ location ^~ /api/monitoring/stream {
     }
 }
 EOF
+os_nginx_http2 /etc/nginx/conf.d/xray.conf || exit 1
 if [ -x /usr/bin/custom-path ] && [ -s /etc/xray/custom-path-aliases.conf ]; then
     /usr/bin/custom-path --sync >/dev/null 2>&1 || true
 fi
@@ -1407,8 +1469,8 @@ fi
 if [ "$XRAY_CONFIG_CHANGED" -eq 1 ] || [ "$XRAY_UPGRADED" -eq 1 ]; then
     systemctl restart xray >/dev/null 2>&1 || true
 fi
-systemctl restart nginx >/dev/null 2>&1
-systemctl restart haproxy >/dev/null 2>&1
+nginx -t && haproxy -c -f /etc/haproxy/haproxy.cfg || exit 1
+os_service_restart nginx && os_service_restart haproxy || exit 1
 # --- END HOTFIX ---
 
 # Hapus script menu backup lama yang sudah tidak digunakan
@@ -1474,17 +1536,17 @@ update_api_module "api-slowdns-delete.sh" "SlowDNS Delete"
 update_api_module "api-xray-delete.sh" "API Module"
 
 echo -e "[ ${GREEN}INFO${NC} ] Updating API Server Backend..."
-download_with_retry "${REPO}/api/server.js?v=$(date +%s)" "/etc/nevermore-api/node/server.js" || true
+download_with_retry "${REPO}/api/server.js?v=$(date +%s)" "/etc/nevermore-api/node/server.js" || exit 1
 
 echo -e "[ ${GREEN}INFO${NC} ] Fixing Dependencies & Restarting API Service..."
-cd /etc/nevermore-api/node
+cd /etc/nevermore-api/node || exit 1
 
 # Perbaiki package.json kosong yang menyebabkan error 'Unexpected end of JSON input'
 if [ ! -s "package.json" ]; then
     echo '{"name": "geovpn-api","version": "1.0.0","description": "VPN API","main": "server.js","dependencies": {"cors": "^2.8.5","express": "^4.18.2"}}' > package.json
 fi
 
-npm install >/dev/null 2>&1
+npm install || exit 1
 
 # Unmask in case it was masked by failed installations
 systemctl unmask api-backend >/dev/null 2>&1
@@ -1496,7 +1558,13 @@ if [ ! -f "/etc/systemd/system/api-backend.service" ]; then
     systemctl enable api-backend >/dev/null 2>&1
 fi
 
-systemctl restart geovpn-api >/dev/null 2>&1 || systemctl restart api-backend >/dev/null 2>&1
+if systemctl is-active --quiet geovpn-api.service; then
+    os_service_restart geovpn-api || exit 1
+else
+    os_service_restart api-backend || exit 1
+fi
+fail2ban-client status sshd >/dev/null || exit 1
+OS_COMMITTED=1
 echo -e "[ ${GREEN}OK${NC} ] API Service restarted."
 echo -e "[ ${GREEN}INFO${NC} ] API Modules Update Completed."
 

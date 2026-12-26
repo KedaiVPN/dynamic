@@ -1,4 +1,5 @@
 #!/bin/bash
+source /usr/local/lib/dynamic/osCompat.sh || exit 1
 
 # --- SINKRONISASI LISENSI AWAL (BOOT/RESTART) ---
 # Fungsi ini dipanggil saat VPS restart untuk memastikan status lisensi sinkron dengan Vercel Webhook
@@ -167,28 +168,28 @@ CITY=$( curl -s ipinfo.io/city )
 #sssohtt=$(systemctl status shadowsocks-libev-server@*-http | grep Active | awk '{print $3}' | cut -d "(" -f2 | cut -d ")" -f1)
 #status="$(systemctl show shadowsocks-libev.service --no-page)"
 #status_text=$(echo "${status}" | grep 'ActiveState=' | cut -f2 -d=)
-tls_v2ray_status=$(systemctl status xray | grep Active | awk '{print $3}' | cut -d "(" -f2 | cut -d ")" -f1)
-nontls_v2ray_status=$(systemctl status xray | grep Active | awk '{print $3}' | cut -d "(" -f2 | cut -d ")" -f1)
-vless_tls_v2ray_status=$(systemctl status xray | grep Active | awk '{print $3}' | cut -d "(" -f2 | cut -d ")" -f1)
-vless_nontls_v2ray_status=$(systemctl status xray | grep Active | awk '{print $3}' | cut -d "(" -f2 | cut -d ")" -f1)
+tls_v2ray_status=$(os_service_status xray)
+nontls_v2ray_status=$(os_service_status xray)
+vless_tls_v2ray_status=$(os_service_status xray)
+vless_nontls_v2ray_status=$(os_service_status xray)
 #ssr_status=$(systemctl status ssrmu | grep Active | awk '{print $3}' | cut -d "(" -f2 | cut -d ")" -f1)
-trojan_server=$(systemctl status xray | grep Active | awk '{print $3}' | cut -d "(" -f2 | cut -d ")" -f1)
+trojan_server=$(os_service_status xray)
 #trojangfw_server=$(systemctl status trojan | grep Active | awk '{print $3}' | cut -d "(" -f2 | cut -d ")" -f1)
-dropbear_status=$(/etc/init.d/dropbear status | grep Active | awk '{print $3}' | cut -d "(" -f2 | cut -d ")" -f1)
-stunnel_service=$(/etc/init.d/stunnel4 status | grep Active | awk '{print $3}' | cut -d "(" -f2 | cut -d ")" -f1)
+dropbear_status=$(os_service_status dropbear)
+stunnel_service=$(os_service_status stunnel4)
 #sstp_service=$(systemctl status accel-ppp | grep Active | awk '{print $3}' | cut -d "(" -f2 | cut -d ")" -f1)
 #squid_service=$(/etc/init.d/squid status | grep Active | awk '{print $3}' | cut -d "(" -f2 | cut -d ")" -f1)
-ssh_service=$(/etc/init.d/ssh status | grep Active | awk '{print $3}' | cut -d "(" -f2 | cut -d ")" -f1)
-vnstat_service=$(/etc/init.d/vnstat status | grep Active | awk '{print $3}' | cut -d "(" -f2 | cut -d ")" -f1)
-cron_service=$(/etc/init.d/cron status | grep Active | awk '{print $3}' | cut -d "(" -f2 | cut -d ")" -f1)
-fail2ban_service=$(/etc/init.d/fail2ban status | grep Active | awk '{print $3}' | cut -d "(" -f2 | cut -d ")" -f1)
+ssh_service=$(os_service_status ssh)
+vnstat_service=$(os_service_status vnstat)
+cron_service=$(os_service_status cron)
+fail2ban_service=$(os_service_status fail2ban)
 #wg="$(systemctl show wg-quick@wg0.service --no-page)"
 #swg=$(echo "${wg}" | grep 'ActiveState=' | cut -f2 -d=)
 # Trojan GO links share Xray's trojan-ws inbound on port 443 (no separate trojan-go daemon)
 trgo="$(systemctl show xray.service --no-page)"
 strgo=$(echo "${trgo}" | grep '^ActiveState=' | cut -f2 -d=)
 #sswg=$(systemctl status wg-quick@wg0 | grep Active | awk '{print $3}' | cut -d "(" -f2 | cut -d ")" -f1)
-wstls=$(systemctl status ws-stunnel.service | grep Active | awk '{print $3}' | cut -d "(" -f2 | cut -d ")" -f1)
+wstls=$(os_service_status ws-stunnel)
 haproxy_service=$(systemctl show haproxy.service --no-page | grep '^ActiveState=' | cut -f2 -d=)
 nginx_service=$(systemctl show nginx.service --no-page | grep '^ActiveState=' | cut -f2 -d=)
 udp_custom_service=$(systemctl show udp-custom.service --no-page | grep '^ActiveState=' | cut -f2 -d=)

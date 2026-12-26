@@ -4,13 +4,93 @@ clear && printf '\033[3J'
 # // Visual Indicator for initial load
 echo -e "\033[0;33m[ INFO ]\033[0m Sedang memverifikasi lisensi IP VPS Anda..."
 
-dateFromServer=$(curl -v --insecure --silent https://google.com/ 2>&1 | grep Date | sed -e 's/< Date: //')
-
 # // Root Checking
 if [ "${EUID}" -ne 0 ]; then
 		echo -e "${EROR} Please Run This Script As Root User !"
 		exit 1
 fi
+
+download_with_retry() {
+    local url="$1"
+    local dest="$2"
+    local max_attempts="${3:-5}"
+    local delay="${4:-2}"
+    local tmp_file
+    local attempt=1
+
+    mkdir -p "$(dirname "$dest")"
+    tmp_file=$(mktemp "${dest}.tmp.XXXXXX") || return 1
+
+    while [ "$attempt" -le "$max_attempts" ]; do
+        rm -f "$tmp_file"
+        if command -v wget >/dev/null 2>&1; then
+            if wget -q --timeout=20 --tries=1 -O "$tmp_file" "$url" && [ -s "$tmp_file" ]; then
+                mv -f "$tmp_file" "$dest"
+                return 0
+            fi
+        fi
+        rm -f "$tmp_file"
+        if command -v curl >/dev/null 2>&1; then
+            if curl -fsSL --connect-timeout 15 --max-time 120 -o "$tmp_file" "$url" && [ -s "$tmp_file" ]; then
+                mv -f "$tmp_file" "$dest"
+                return 0
+            fi
+        fi
+        rm -f "$tmp_file"
+        if [ "$attempt" -lt "$max_attempts" ]; then
+            sleep "$delay"
+        fi
+        attempt=$((attempt + 1))
+    done
+    return 1
+}
+
+apt_with_retry() {
+    local max_attempts=3
+    local attempt=1
+    while [ "$attempt" -le "$max_attempts" ]; do
+        if DEBIAN_FRONTEND=noninteractive apt-get \
+            -o DPkg::Lock::Timeout=120 \
+            -o Acquire::Retries=5 \
+            -o Acquire::http::Timeout=30 \
+            -o Acquire::https::Timeout=30 \
+            "$@"; then
+            return 0
+        fi
+        DEBIAN_FRONTEND=noninteractive dpkg --configure -a >/dev/null 2>&1 || true
+        DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=120 update -y >/dev/null 2>&1 || true
+        attempt=$((attempt + 1))
+        sleep 2
+    done
+    return 1
+}
+
+OS_MODE=setup
+if ! command -v curl >/dev/null || [[ ! -s /etc/ssl/certs/ca-certificates.crt ]]; then
+    [[ -d /run/systemd/system && $(dpkg --print-architecture) == amd64 ]] || exit 1
+    apt_with_retry update && apt_with_retry install -y ca-certificates curl wget || exit 1
+fi
+export HOME="${HOME:-/root}"
+OS_SOURCE=''
+if [[ -f ${BASH_SOURCE[0]:-} ]]; then
+    OS_SOURCE=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P) || exit 1
+fi
+OS_STAGE=$(mktemp -d /root/.dynamic-stage.XXXXXX) || exit 1
+trap 'rm -rf -- "$OS_STAGE"' EXIT
+OS_LIB=/usr/local/lib/dynamic/osCompat.sh
+OS_DIGEST=d33533c54359db0509329530fc8c7a79fd4f3d3ced4aabc036e9b5f9d6a09669
+if [[ -n $OS_SOURCE && -f $OS_SOURCE/osCompat.sh ]]; then
+    cp "$OS_SOURCE/osCompat.sh" "$OS_STAGE/osCompat.sh" || exit 1
+elif [[ -f $OS_LIB && $(sha256sum "$OS_LIB" | cut -d' ' -f1) == "$OS_DIGEST" ]]; then
+    cp "$OS_LIB" "$OS_STAGE/osCompat.sh" || exit 1
+else
+    download_with_retry https://raw.githubusercontent.com/KedaiVPN/dynamic/main/osCompat.sh "$OS_STAGE/osCompat.sh" || exit 1
+fi
+printf '%s  %s\n' "$OS_DIGEST" "$OS_STAGE/osCompat.sh" | sha256sum -c --status && bash -n "$OS_STAGE/osCompat.sh" || {
+    echo 'osCompat.sh tidak cocok. Gunakan installer dan helper dari revisi yang sama.' >&2
+    exit 1
+}
+source "$OS_STAGE/osCompat.sh" && os_preflight || exit 1
 
 # // License Verification (Vercel Backend)
 function verify_license() {
@@ -57,7 +137,6 @@ function verify_license() {
 }
 
 verify_license
-
 # // Cek old script
 # Mode AUTO_INSTALL (dari daemon): re-install hanya bila FORCE_REINSTALL=1.
 # Tanpa FORCE -> berhenti dengan exit code 10 (needs_confirmation) agar
@@ -70,14 +149,12 @@ if [[ -n "$AUTO_INSTALL" ]]; then
         exit 10
     fi
     echo -e "[ \033[0;33mINFO\033[0m ] FORCE_REINSTALL aktif, replacing script!"
-    rm -rf /var/lib/scrz-prem
 else
 echo -e "[ \033[0;33mINFO\033[0m ] If You Replacing Script, All Client Data On This VPS Will Be Cleanup !"
 read -p "Are You Sure Wanna Replace Script ? (Y/N) " josdong
 if [[ $josdong == "Y" ]] || [[ $josdong == "y" ]]; then
     clear && printf '\033[3J'
     echo -e "[ \033[0;33mINFO\033[0m ] Starting Replacing Script !"
-    rm -rf /var/lib/scrz-prem 
 elif [[ $josdong == "N" ]] || [[ $josdong == "n" ]]; then
     echo -e "[ \033[0;33mINFO\033[0m ] Action Canceled !"
     exit 1
@@ -88,6 +165,27 @@ fi
 fi
 clear && printf '\033[3J'
 fi
+
+os_stage_scripts \
+    update.sh:ddbdb3baad814b9b00dc425d65ff776a3287ff4d90d1554802b27c345580cbad \
+    menu4.sh:ae86dc257132987666b9690011b3f5d62aac5c23cda326f0a0d77c7e93b904af \
+    cek-lisensi.sh:995279d2c15322de1c23a8c7bcef5c55177a28325f39b555d4260465324a0ecb \
+    running.sh:be034fde2d704c149309c93b32d8066de8770bbca99089b44dde9a404e1ff74b \
+    restart.sh:b6b47f69494b15b5078b63b4e4b5bfce110df624f74836cce4d83a48c2eee143 \
+    install-api.sh:64f8eac857e7b26b636c50459fa9ea3510a3c7d6090f1a7fed65dad5a154a95c \
+    vnstat.sh:2f29516404a8bd2da664ce881de2fa7e1199135585cfabeaf0ec0004140a0b82 \
+    ssh-vpn.sh:a42bb377fb06f492e8b2298f0144cdc578fa937e798852c98c81dea9cb625b9a \
+    ins-xray.sh:9e785d5abcf67dfaf865e9dd37f0b374cbf7e4d841193afdcf12d383f5220fdf || exit 1
+core_packages=(sudo dpkg psmisc socat jq python3 tmux bzip2 gzip coreutils wget screen rsyslog
+    net-tools zip unzip curl sed bc dos2unix dropbear fail2ban python3-systemd python3-pyinotify
+    whois vnstat libsqlite3-dev libreadline-dev zlib1g-dev libssl-dev dirmngr gnupg easy-rsa git
+    openssl lsof iptables iptables-persistent cron ntpdate xz-utils dnsutils lsb-release chrony
+    build-essential gcc g++ automake make autoconf perl m4 libxml-parser-perl iproute2 openssh-server)
+apt_with_retry update || exit 1
+for requirement in "${core_packages[@]}" stunnel4 nginx haproxy netcat pwgen; do
+    os_resolve_package "$requirement" >/dev/null || exit 1
+done
+mkdir -p /usr/local/lib/dynamic && os_publish osCompat.sh "$OS_LIB" 644 || exit 1
 
 echo -e "\033[0;32m[ INFO ]\033[0m Cleaning up old directories and packages before starting..."
 # // Remove Old Directories first so we don't wipe our newly inputted domain
@@ -130,29 +228,9 @@ echo "$expiry_date_str" > /etc/xray/license_exp
 echo -e "\033[0;32m[ INFO ]\033[0m Updating and installing basic packages..."
 export DEBIAN_FRONTEND=noninteractive
 
-apt_with_retry() {
-    local max_attempts=3
-    local attempt=1
-    while [ "$attempt" -le "$max_attempts" ]; do
-        if DEBIAN_FRONTEND=noninteractive apt-get \
-            -o DPkg::Lock::Timeout=120 \
-            -o Acquire::Retries=5 \
-            -o Acquire::http::Timeout=30 \
-            -o Acquire::https::Timeout=30 \
-            "$@"; then
-            return 0
-        fi
-        DEBIAN_FRONTEND=noninteractive dpkg --configure -a >/dev/null 2>&1 || true
-        DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=120 update -y >/dev/null 2>&1 || true
-        attempt=$((attempt + 1))
-        sleep 2
-    done
-    return 1
-}
 
-apt_with_retry update --fix-missing || apt_with_retry update || true
 apt_with_retry upgrade -y || true
-apt_with_retry install -y bzip2 gzip coreutils screen dpkg wget vim curl nano zip unzip socat || true
+os_install_required bzip2 gzip coreutils screen dpkg wget curl zip unzip socat || exit 1
 
 # // Exporting Language to UTF-8
 export LANG='en_US.UTF-8'
@@ -213,8 +291,8 @@ echo -e "${GREEN}Starting Installation............${NC}"
 # // Go To Root Directory
 cd /root/
 # // Remove
-for pkg_glob in nginx* nginx-common* nginx-full* dropbear* stunnel4* apache2* ufw* firewalld* exim4*; do
-    DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=120 remove --purge "$pkg_glob" -y >/dev/null 2>&1 || true
+for pkg_glob in 'nginx*' 'dropbear*' 'stunnel4*' 'apache2*' 'exim4*'; do
+    apt_with_retry remove --purge "$pkg_glob" -y >/dev/null 2>&1 || true
 done
 apt_with_retry autoremove -y >/dev/null 2>&1 || true
 
@@ -227,77 +305,15 @@ echo iptables-persistent iptables-persistent/autosave_v6 boolean true | debconf-
 
 # // Install Core Required Tools First (keeps critical services like dropbear & fail2ban
 # // isolated from heavy optional/recommended packages such as ghostscript/libgs9)
-if ! apt_with_retry install -y \
-    sudo dpkg psmisc socat jq python3 tmux bzip2 gzip coreutils wget screen \
-    rsyslog iftop htop net-tools zip unzip vim curl nano sed bc \
-    apt-transport-https dos2unix dropbear fail2ban python3-systemd \
-    python3-pyinotify whois vnstat libsqlite3-dev libreadline-dev zlib1g-dev \
-    libssl-dev dirmngr gnupg gnupg2 easy-rsa git openssl lsof iptables \
-    iptables-persistent cron bash-completion ntpdate xz-utils dnsutils \
-    lsb-release chrony; then
-    echo -e "${YELLOW}[ WARN ] Batch inti apt gagal, mencoba ulang paket kritikal...${NC}"
-    apt_with_retry update -y || true
-    apt_with_retry install -y dropbear fail2ban python3-systemd python3-pyinotify whois vnstat jq zip unzip curl wget socat cron iptables-persistent chrony
-fi
-
-# // Build tools for vnstat/wondershaper compilation
-apt_with_retry install -y build-essential gcc g++ automake make autoconf perl m4 libxml-parser-perl || true
-
-# // Optional heavy/cosmetic tools (never block dropbear/fail2ban if mirror stalls)
-apt_with_retry install -y --no-install-recommends ruby wondershaper nmap neofetch screenfetch || true
+os_install_required "${core_packages[@]}" || exit 1
+os_install_optional iftop htop vim nano bash-completion ruby nmap neofetch screenfetch
 gem install lolcat >/dev/null 2>&1 || true
-
-# // Verify critical services packages are installed before continuing
-for req_pkg in dropbear fail2ban python3-systemd; do
-    if ! dpkg -s "$req_pkg" >/dev/null 2>&1; then
-        echo -e "${YELLOW}[ WARN ] Paket ${req_pkg} belum terpasang, mencoba ulang...${NC}"
-        apt_with_retry update -y || true
-        if ! apt_with_retry install -y "$req_pkg"; then
-            echo -e "${RED}[ ERROR ] Gagal menginstall paket kritikal: ${req_pkg}${NC}"
-            exit 1
-        fi
-    fi
-done
 
 # // Update & Upgrade
 apt_with_retry update -y || true
 apt_with_retry upgrade -y || true
 apt_with_retry dist-upgrade -y || true
 
-download_with_retry() {
-    local url="$1"
-    local dest="$2"
-    local max_attempts="${3:-5}"
-    local delay="${4:-2}"
-    local tmp_file
-    local attempt=1
-
-    mkdir -p "$(dirname "$dest")"
-    tmp_file=$(mktemp "${dest}.tmp.XXXXXX") || return 1
-
-    while [ "$attempt" -le "$max_attempts" ]; do
-        rm -f "$tmp_file"
-        if command -v wget >/dev/null 2>&1; then
-            if wget -q --timeout=20 --tries=1 -O "$tmp_file" "$url" && [ -s "$tmp_file" ]; then
-                mv -f "$tmp_file" "$dest"
-                return 0
-            fi
-        fi
-        rm -f "$tmp_file"
-        if command -v curl >/dev/null 2>&1; then
-            if curl -fsSL --connect-timeout 15 --max-time 120 -o "$tmp_file" "$url" && [ -s "$tmp_file" ]; then
-                mv -f "$tmp_file" "$dest"
-                return 0
-            fi
-        fi
-        rm -f "$tmp_file"
-        if [ "$attempt" -lt "$max_attempts" ]; then
-            sleep "$delay"
-        fi
-        attempt=$((attempt + 1))
-    done
-    return 1
-}
 
 # // Clear
 clear && printf '\033[3J'
@@ -488,12 +504,8 @@ echo -e "$white\033[0;34m┌─────────────────�
 echo -e " \E[41;1;39m           ⇱ Install vnStat ⇲            \E[0m$NC"
 echo -e "$white\033[0;34m└─────────────────────────────────────────┘${NC}"
 sleep 1 
-if [ -s "vnstat.sh" ]; then
-    chmod +x vnstat.sh && ./vnstat.sh
-elif download_with_retry "https://raw.githubusercontent.com/KedaiVPN/dynamic/main/vnstat.sh" "vnstat.sh"; then
-    chmod +x vnstat.sh && ./vnstat.sh
-else
-    echo -e "${RED}[ ERROR ] Gagal mengunduh vnstat.sh.${NC}"
+if ! bash "$OS_STAGE/vnstat.sh"; then
+    echo "Instalasi vnstat.sh gagal." >&2
     exit 1
 fi
 
@@ -502,14 +514,12 @@ echo -e "$white\033[0;34m┌─────────────────�
 echo -e " \E[41;1;39m          ⇱ Install SSH / WS ⇲           \E[0m$NC"
 echo -e "$white\033[0;34m└─────────────────────────────────────────┘${NC}"
 sleep 1
-if [ -s "ssh-vpn.sh" ]; then
-    chmod +x ssh-vpn.sh && ./ssh-vpn.sh
-elif download_with_retry "https://raw.githubusercontent.com/KedaiVPN/dynamic/main/ssh-vpn.sh" "ssh-vpn.sh"; then
-    chmod +x ssh-vpn.sh && ./ssh-vpn.sh
-else
-    echo -e "${RED}[ ERROR ] Gagal mengunduh ssh-vpn.sh.${NC}"
+if ! bash "$OS_STAGE/ssh-vpn.sh"; then
+    echo "Instalasi ssh-vpn.sh gagal." >&2
     exit 1
 fi
+
+os_exim_loopback || echo "Peringatan: periksa konfigurasi loopback Exim4." >&2
 
 #install udp-custom
 echo -e "$white\033[0;34m┌─────────────────────────────────────────┐${NC}"
@@ -517,9 +527,9 @@ echo -e " \E[41;1;39m          ⇱ Install UDP Custom ⇲          \E[0m$NC"
 echo -e "$white\033[0;34m└─────────────────────────────────────────┘${NC}"
 sleep 1
 if [ -s "udp-custom.sh" ]; then
-    chmod +x udp-custom.sh && ./udp-custom.sh
+    chmod +x udp-custom.sh && ./udp-custom.sh || exit 1
 elif download_with_retry "https://raw.githubusercontent.com/KedaiVPN/dynamic/main/udp-custom.sh" "udp-custom.sh"; then
-    chmod +x udp-custom.sh && ./udp-custom.sh
+    chmod +x udp-custom.sh && ./udp-custom.sh || exit 1
 else
     echo -e "${RED}[ ERROR ] Gagal mengunduh udp-custom.sh.${NC}"
     exit 1
@@ -530,12 +540,8 @@ echo -e "$white\033[0;34m┌─────────────────�
 echo -e " \E[41;1;39m            ⇱ Install Xray ⇲             \E[0m$NC"
 echo -e "$white\033[0;34m└─────────────────────────────────────────┘${NC}"
 sleep 1 
-if [ -s "ins-xray.sh" ]; then
-    chmod +x ins-xray.sh && ./ins-xray.sh || { echo -e "${RED}[ ERROR ] Instalasi Xray gagal!${NC}"; exit 1; }
-elif download_with_retry "https://raw.githubusercontent.com/KedaiVPN/dynamic/main/ins-xray.sh" "ins-xray.sh"; then
-    chmod +x ins-xray.sh && ./ins-xray.sh || { echo -e "${RED}[ ERROR ] Instalasi Xray gagal!${NC}"; exit 1; }
-else
-    echo -e "${RED}[ ERROR ] Gagal mengunduh ins-xray.sh.${NC}"
+if ! bash "$OS_STAGE/ins-xray.sh"; then
+    echo "Instalasi ins-xray.sh gagal." >&2
     exit 1
 fi
 
@@ -615,10 +621,10 @@ download_or_copy "add-vless.sh" "/usr/bin/add-vless"
 download_or_copy "add-tr.sh" "/usr/bin/add-tr"
 # Orphan add-trgo.sh/menu-trgo.sh were removed; Trojan GO links share Xray's trojan-ws inbound.
 download_or_copy "autoreboot.sh" "/usr/bin/autoreboot"
-download_or_copy "restart.sh" "/usr/bin/restart"
+os_publish restart.sh /usr/bin/restart 755 || exit 1
 download_or_copy "tendang.sh" "/usr/bin/tendang"
 download_or_copy "clearlog.sh" "/usr/bin/clearlog"
-download_or_copy "running.sh" "/usr/bin/running"
+os_publish running.sh /usr/bin/running 755 || exit 1
 download_or_copy "cek-trafik.sh" "/usr/bin/cek-trafik"
 download_or_copy "speedtes_cli.py" "/usr/bin/cek-speed"
 download_or_copy "cek-bandwidth.sh" "/usr/bin/cek-bandwidth"
@@ -635,7 +641,7 @@ download_or_copy "menu-trojan.sh" "/usr/bin/menu-trojan"
 download_or_copy "menu-ssh.sh" "/usr/bin/menu-ssh"
 # bckpbot.sh has no source file in this repository; do not request it.
 download_or_copy "usernew.sh" "/usr/bin/usernew"
-download_or_copy "menu4.sh" "/usr/bin/menu"
+os_publish menu4.sh /usr/bin/menu 755 || exit 1
 download_or_copy "custom-path.sh" "/usr/bin/custom-path"
 download_or_copy "slowdns.sh" "/usr/bin/slowdns"
 download_or_copy "add-slowdns.sh" "/usr/bin/add-slowdns"
@@ -651,7 +657,7 @@ download_or_copy "status-notif.sh" "/usr/lib/status-notif.sh"
 download_or_copy "xray-api.sh" "/usr/lib/xray-api.sh"
 download_or_copy "webmin.sh" "/usr/bin/wbm"
 download_or_copy "xp.sh" "/usr/bin/xp"
-download_or_copy "update.sh" "/usr/bin/update"
+os_publish update.sh /usr/bin/update 755 || exit 1
 download_or_copy "dns.sh" "/usr/bin/dns"
 download_or_copy "netf.sh" "/usr/bin/netf"
 download_or_copy "bbr.sh" "/usr/bin/bbr"
@@ -661,7 +667,7 @@ chmod +x /usr/bin/backup
 download_or_copy "factory-reset.sh" "/usr/local/bin/factory-reset.sh"
 chmod +x /usr/local/bin/factory-reset.sh
 
-download_or_copy "install-api.sh" "/usr/bin/install-api"
+os_publish install-api.sh /usr/bin/install-api 755 || exit 1
 chmod +x /usr/bin/install-api
 if ! /usr/bin/install-api; then
     echo "ERROR: Failed to install API backend!"
@@ -725,14 +731,7 @@ chmod +x /usr/bin/bbr
 
 
 # // Download / Setup License Checker
-if [ -f "/root/cek-lisensi.sh" ]; then
-    cp -f /root/cek-lisensi.sh /usr/local/bin/cek-lisensi
-else
-    if ! download_with_retry "https://raw.githubusercontent.com/KedaiVPN/dynamic/main/cek-lisensi.sh" "/usr/local/bin/cek-lisensi"; then
-        echo -e "${RED}[ ERROR ] Gagal mengunduh cek-lisensi.sh.${NC}"
-        exit 1
-    fi
-fi
+os_publish cek-lisensi.sh /usr/local/bin/cek-lisensi 755 || exit 1
 chmod +x /usr/local/bin/cek-lisensi
 
 # Hourly licence refresh from License Manager, independent of the lock crontab.
@@ -901,7 +900,14 @@ else
     echo -e "${YELLOW}[ WARN ] Gagal mengunduh monitor.sh, lewati instalasi VPS Monitor.${NC}"
 fi
 
-rm -fr /root/weleh.sh 
+for required_service in ssh dropbear stunnel4 cron fail2ban vnstat ws-stunnel xray nginx haproxy udp-custom api-backend badvpn-udpgw@7100 badvpn-udpgw@7200 badvpn-udpgw@7300; do
+    if [[ $(os_service_status "$required_service") != running ]]; then
+        echo "Layanan wajib tidak aktif: $required_service" >&2
+        exit 1
+    fi
+done
+fail2ban-client status sshd >/dev/null || exit 1
+rm -fr /root/weleh.sh
 rm -fr /root/vnstat.sh 
 
 # // Auto provisioning saat instalasi dari License Manager.
@@ -931,7 +937,7 @@ history -c
 # SSH stream dapat selesai (exit 0) dan daemon menerima status sukses.
 if [[ -n "$AUTO_INSTALL" ]]; then
     echo -e "[ \033[0;32mOKEY\033[0m ] Instalasi otomatis selesai. Reboot dalam 10 detik."
-    nohup bash -c 'sleep 10; reboot' >/dev/null 2>&1 &
+    systemd-run --quiet --on-active=10s --timer-property=AccuracySec=1s /usr/bin/systemctl reboot || exit 1
     exit 0
 else
     read -p "$( echo -e "Press ${orange}[ ${NC}${green}Enter${NC} ${CYAN}]${NC} For Reboot") "
