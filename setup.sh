@@ -78,7 +78,7 @@ fi
 OS_STAGE=$(mktemp -d /root/.dynamic-stage.XXXXXX) || exit 1
 trap 'rm -rf -- "$OS_STAGE"' EXIT
 OS_LIB=/usr/local/lib/dynamic/osCompat.sh
-OS_DIGEST=d33533c54359db0509329530fc8c7a79fd4f3d3ced4aabc036e9b5f9d6a09669
+OS_DIGEST=7ac58f20a42b55f219219e9059d7a120d406d4d83af9a91b8d31b9f568472c3c
 if [[ -n $OS_SOURCE && -f $OS_SOURCE/osCompat.sh ]]; then
     cp "$OS_SOURCE/osCompat.sh" "$OS_STAGE/osCompat.sh" || exit 1
 elif [[ -f $OS_LIB && $(sha256sum "$OS_LIB" | cut -d' ' -f1) == "$OS_DIGEST" ]]; then
@@ -167,16 +167,16 @@ clear && printf '\033[3J'
 fi
 
 os_stage_scripts \
-    update.sh:ddbdb3baad814b9b00dc425d65ff776a3287ff4d90d1554802b27c345580cbad \
+    update.sh:41388ec4f554997a13fdb0f21fde6521432a87e815fbba4ce4a136b9922c317d \
     menu4.sh:ae86dc257132987666b9690011b3f5d62aac5c23cda326f0a0d77c7e93b904af \
     cek-lisensi.sh:995279d2c15322de1c23a8c7bcef5c55177a28325f39b555d4260465324a0ecb \
     running.sh:be034fde2d704c149309c93b32d8066de8770bbca99089b44dde9a404e1ff74b \
     restart.sh:b6b47f69494b15b5078b63b4e4b5bfce110df624f74836cce4d83a48c2eee143 \
     install-api.sh:64f8eac857e7b26b636c50459fa9ea3510a3c7d6090f1a7fed65dad5a154a95c \
     vnstat.sh:2f29516404a8bd2da664ce881de2fa7e1199135585cfabeaf0ec0004140a0b82 \
-    ssh-vpn.sh:a42bb377fb06f492e8b2298f0144cdc578fa937e798852c98c81dea9cb625b9a \
-    ins-xray.sh:9e785d5abcf67dfaf865e9dd37f0b374cbf7e4d841193afdcf12d383f5220fdf || exit 1
-core_packages=(sudo dpkg psmisc socat jq python3 tmux bzip2 gzip coreutils wget screen rsyslog
+    ssh-vpn.sh:0d77ef270d6150cc2acdbbf921a75c2db7455b8b4a3bfb82a0b3753c1c7c473f \
+    ins-xray.sh:e7e52fe9a38ff7a60167867d798834a171f5d19e04b7b2f6f232718fd6a8399e || exit 1
+core_packages=(dpkg psmisc socat jq python3 tmux bzip2 gzip coreutils wget screen rsyslog
     net-tools zip unzip curl sed bc dos2unix dropbear fail2ban python3-systemd python3-pyinotify
     whois vnstat libsqlite3-dev libreadline-dev zlib1g-dev libssl-dev dirmngr gnupg easy-rsa git
     openssl lsof iptables iptables-persistent cron ntpdate xz-utils dnsutils lsb-release chrony
@@ -906,7 +906,8 @@ for required_service in ssh dropbear stunnel4 cron fail2ban vnstat ws-stunnel xr
         exit 1
     fi
 done
-fail2ban-client status sshd >/dev/null || exit 1
+os_runtime_check ssh nginx haproxy fail2ban node xray || exit 1
+os_health_check fail2ban-sshd || exit 1
 rm -fr /root/weleh.sh
 rm -fr /root/vnstat.sh 
 

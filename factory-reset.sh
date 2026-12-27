@@ -93,8 +93,13 @@ systemctl daemon-reload >/dev/null 2>&1 || true
 # 6. Restart Services
 echo -e " \033[1;94m[6/6]\033[0m \033[1;97mMerestart layanan sistem...\033[0m"
 systemctl restart xray > /dev/null 2>&1
-systemctl restart ssh > /dev/null 2>&1
-systemctl restart sshd > /dev/null 2>&1
+if [[ -r /usr/local/lib/dynamic/osCompat.sh ]]; then
+    source /usr/local/lib/dynamic/osCompat.sh
+    os_service_restart ssh > /dev/null 2>&1 || systemctl restart ssh > /dev/null 2>&1
+else
+    systemctl restart ssh > /dev/null 2>&1
+    systemctl restart sshd > /dev/null 2>&1
+fi
 systemctl restart dropbear > /dev/null 2>&1
 
 echo -e ""

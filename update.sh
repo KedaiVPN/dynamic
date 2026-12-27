@@ -90,7 +90,7 @@ fi
 OS_STAGE=$(mktemp -d /root/.dynamic-stage.XXXXXX) || exit 1
 trap 'rm -rf -- "$OS_STAGE"' EXIT
 OS_LIB=/usr/local/lib/dynamic/osCompat.sh
-OS_DIGEST=d33533c54359db0509329530fc8c7a79fd4f3d3ced4aabc036e9b5f9d6a09669
+OS_DIGEST=7ac58f20a42b55f219219e9059d7a120d406d4d83af9a91b8d31b9f568472c3c
 if [[ -n $OS_SOURCE && -f $OS_SOURCE/osCompat.sh ]]; then
     cp "$OS_SOURCE/osCompat.sh" "$OS_STAGE/osCompat.sh" || exit 1
 elif [[ -f $OS_LIB && $(sha256sum "$OS_LIB" | cut -d' ' -f1) == "$OS_DIGEST" ]]; then
@@ -120,6 +120,7 @@ trap 'if [[ $OS_COMMITTED == 0 ]]; then os_restore "${os_files[@]}"; fi; rm -rf 
 mkdir -p /usr/local/lib/dynamic && os_publish osCompat.sh "$OS_LIB" 644 || exit 1
 os_publish install-api.sh /usr/bin/install-api 755 || exit 1
 os_ensure_node || exit 1
+os_runtime_check node || exit 1
 
 # 1. Update Timezone ke Asia/Jakarta
 echo -e "[ ${GREEN}INFO${NC} ] Mengatur Timezone ke Asia/Jakarta..."
@@ -546,6 +547,7 @@ backend ssh_backend
 EOF
 fi
 
+os_runtime_check haproxy || exit 1
 systemctl daemon-reload >/dev/null 2>&1
 systemctl enable haproxy >/dev/null 2>&1
 
@@ -555,7 +557,7 @@ if download_with_retry "${REPO}/issue.net" "/etc/issue.net"; then
 fi
 sed -i '/Banner \/etc\/issue.net/d' /etc/ssh/sshd_config
 echo "Banner /etc/issue.net" >> /etc/ssh/sshd_config
-sshd -t && systemctl reload-or-restart ssh.service || exit 1
+os_reload_ssh || exit 1
 
 # Fix TCP Kernel (Mencegah port exhaustion / time_wait numpuk)
 mkdir -p /etc/modules-load.d
@@ -788,7 +790,7 @@ if ! grep -qE '^[[:space:]]*TCPKeepAlive[[:space:]]+yes' /etc/ssh/sshd_config; t
     sshd_needs_reload=1
 fi
 if [ "$sshd_needs_reload" -eq 1 ]; then
-    sshd -t && systemctl reload-or-restart ssh.service || exit 1
+    os_reload_ssh || exit 1
 fi
 
 # Limit systemd journal to 100MB and merge user-* journals into system.journal
@@ -837,7 +839,9 @@ backend = ${f2b_backend}
 F2BEOF
     systemctl unmask fail2ban >/dev/null 2>&1 || true
     systemctl enable fail2ban >/dev/null 2>&1 || true
+    os_runtime_check fail2ban || exit 1
     os_service_restart fail2ban || exit 1
+    os_health_check fail2ban fail2ban-sshd || exit 1
 else
     echo "Konfigurasi Fail2ban tidak tersedia." >&2
     exit 1
@@ -1114,6 +1118,7 @@ location ^~ /api/monitoring/stream {
 }
 EOF
 os_nginx_http2 /etc/nginx/conf.d/xray.conf || exit 1
+os_runtime_check nginx || exit 1
 if [ -x /usr/bin/custom-path ] && [ -s /etc/xray/custom-path-aliases.conf ]; then
     /usr/bin/custom-path --sync >/dev/null 2>&1 || true
 fi
@@ -1469,8 +1474,9 @@ fi
 if [ "$XRAY_CONFIG_CHANGED" -eq 1 ] || [ "$XRAY_UPGRADED" -eq 1 ]; then
     systemctl restart xray >/dev/null 2>&1 || true
 fi
-nginx -t && haproxy -c -f /etc/haproxy/haproxy.cfg || exit 1
+os_runtime_check nginx haproxy || exit 1
 os_service_restart nginx && os_service_restart haproxy || exit 1
+os_health_check nginx haproxy || exit 1
 # --- END HOTFIX ---
 
 # Hapus script menu backup lama yang sudah tidak digunakan

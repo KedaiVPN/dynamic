@@ -60,6 +60,94 @@ if os_apply_ssh; then fail sshd; fi
     ss() { printf 'LISTEN 0 128 *:%s *:* users:(("sshd",pid=123,fd=3))\n' 22 40000; }
     if os_apply_ssh 2>/dev/null; then fail incomplete; fi
 )
+# Ubuntu 24.04+ socket activation: ssh.service is idle, ssh.socket owns the
+# listeners. A healthy socket setup must not be reported as a failure.
+(
+    active=ssh.socket
+    sshd() { return 0; }
+    sleep() { :; }
+    ss() {
+        printf 'LISTEN 0 128 *:%s *:* users:(("systemd",pid=1,fd=3))\n' 22 2253 40000
+    }
+    os_apply_ssh || fail socket-only
+    os_service_restart ssh || fail socket-restart
+)
+# Restart SSH must use the socket when the service is idle, and must not
+# restart ssh.service when only the socket is active.
+(
+    active=ssh.socket
+    sshd() { return 0; }
+    systemctl() {
+        case "$1" in
+            is-active) [[ ${*: -1} == "${active:-none}" ]] ;;
+            show) echo loaded ;;
+            *) printf '%s\n' "$*" >> "$work/sockctl" ;;
+        esac
+    }
+    os_service_restart ssh || fail socketctl
+    grep -qx 'restart ssh.socket' "$work/sockctl" || fail socket-unit
+    if grep -q 'ssh.service' "$work/sockctl"; then fail socket-service; fi
+)
+# Without socket activation the classic ssh.service restart stays mandatory.
+(
+    active=ssh.service
+    sshd() { return 0; }
+    systemctl() {
+        case "$1" in
+            is-active) [[ ${*: -1} == "${active:-none}" ]] ;;
+            show) echo loaded ;;
+            *) printf '%s\n' "$*" >> "$work/sshsvc" ;;
+        esac
+    }
+    os_service_restart ssh || fail classic-restart
+    grep -qx 'restart ssh.service' "$work/sshsvc" || fail classic-unit
+)
+# A banner-only change must reload the idle service without restarting the
+# socket (and must not fail when ssh.service is not running).
+(
+    active=ssh.socket
+    sshd() { return 0; }
+    systemctl() {
+        case "$1" in
+            is-active) [[ ${*: -1} == "${active:-none}" ]] ;;
+            *) printf '%s\n' "$*" >> "$work/reloadctl" ;;
+        esac
+    }
+    os_reload_ssh || fail reload
+    grep -qx 'restart ssh.socket' "$work/reloadctl" || fail reload-socket
+    if grep -q 'reload ssh.service' "$work/reloadctl"; then fail reload-service; fi
+)
+# Time sync must call the command that is actually installed (ntpsec-ntpdate
+# on releases where the old ntpdate package is gone).
+ntp_mock() { echo "$*" >> "$work/ntp"; }
+ntpsec-ntpdate() { ntp_mock "$@"; }
+command() {
+    if [[ $1 == -v && $2 == ntpdate ]]; then return 1; fi
+    if [[ $1 == -v && $2 == ntpsec-ntpdate ]]; then return 0; fi
+    builtin command "$@"
+}
+os_sync_clock 2>/dev/null
+unset -f command ntpsec-ntpdate
+grep -q '^-u pool.ntp.org' "$work/ntp" || fail ntp
+# Runtime and health verification must fail clearly on broken configs and
+# succeed on the corresponding healthy mocks.
+(
+    nginx() { return 1; }
+    haproxy() { return 0; }
+    sshd() { return 0; }
+    fail2ban-client() { return 0; }
+    if os_runtime_check nginx 2>/dev/null; then fail runtime-nginx; fi
+    os_runtime_check haproxy ssh fail2ban || fail runtime-ok
+    os_health_check fail2ban-sshd || fail health-fail2ban
+    nginx() { return 0; }
+    os_runtime_check nginx || fail runtime-nginx-ok
+)
+(
+    active=nginx.service
+    os_health_check nginx || fail health-active
+    active=other.service
+    if os_health_check nginx 2>/dev/null; then fail health-inactive; fi
+)
 OS_STAGE=$work/stage
 mkdir "$OS_STAGE"
 OS_SOURCE=$ROOT

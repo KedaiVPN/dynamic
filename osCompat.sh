@@ -93,6 +93,17 @@ os_install_optional() {
     done
 }
 
+os_sync_clock() {
+    local client
+    for client in ntpdate ntpsec-ntpdate; do
+        if command -v "$client" >/dev/null; then
+            "$client" -u pool.ntp.org
+            return
+        fi
+    done
+    echo 'Klien sinkronisasi waktu tidak tersedia; chrony tetap dipakai.' >&2
+}
+
 os_node_ready() {
     local major
     major=$("${1:-/usr/bin/node}" -p 'process.versions.node.split(".")[0]' 2>/dev/null) || return 1
@@ -149,11 +160,30 @@ os_nginx_http2() {
     fi
 }
 
+os_restart_ssh() {
+    local socket_active=0 service_active=0
+    sshd -t || return 1
+    systemctl is-active --quiet ssh.socket && socket_active=1
+    systemctl is-active --quiet ssh.service && service_active=1
+    if [[ $socket_active == 1 ]]; then
+        systemctl restart ssh.socket || return 1
+    fi
+    if [[ $service_active == 1 || $socket_active == 0 ]]; then
+        systemctl restart ssh.service || return 1
+    fi
+    if [[ $socket_active == 0 ]]; then
+        systemctl is-active --quiet ssh.service || return 1
+    fi
+}
+
 os_service_restart() {
     local unit
+    if [[ $1 == ssh ]]; then
+        os_restart_ssh
+        return
+    fi
     unit=$(os_unit "$1")
     case "$1" in
-        ssh) sshd -t || return 1 ;;
         nginx) nginx -t || return 1 ;;
         haproxy) haproxy -c -f /etc/haproxy/haproxy.cfg || return 1 ;;
     esac
@@ -164,18 +194,39 @@ os_service_restart() {
     fi
 }
 
-os_apply_ssh() {
-    sshd -t && systemctl daemon-reload || return 1
+os_reload_ssh() {
+    sshd -t || return 1
     if systemctl is-active --quiet ssh.socket; then
         systemctl restart ssh.socket || return 1
     fi
-    systemctl reload-or-restart ssh.service && systemctl is-active --quiet ssh.service || return 1
-    local attempt port listeners missing
+    if systemctl is-active --quiet ssh.service; then
+        systemctl reload ssh.service || return 1
+    elif ! systemctl is-active --quiet ssh.socket; then
+        systemctl restart ssh.service && systemctl is-active --quiet ssh.service || return 1
+    fi
+}
+
+os_apply_ssh() {
+    local socket_active=0 attempt port listeners missing
+    sshd -t && systemctl daemon-reload || return 1
+    systemctl is-active --quiet ssh.socket && socket_active=1
+    if [[ $socket_active == 1 ]]; then
+        systemctl restart ssh.socket || return 1
+        if systemctl is-active --quiet ssh.service; then
+            systemctl reload-or-restart ssh.service || return 1
+        fi
+    else
+        systemctl reload-or-restart ssh.service && systemctl is-active --quiet ssh.service || return 1
+    fi
     for attempt in {1..21}; do
         listeners=$(ss -H -ltnp) || return 1
         missing=
         for port in 22 2253 40000; do
-            if ! awk -v port="$port" '$4 ~ (":" port "$") && /"sshd"/ {found=1} END {exit !found}' <<< "$listeners"; then
+            if ! awk -v port="$port" -v sock="$socket_active" '
+                    $4 ~ (":" port "$") {
+                        if ($0 ~ /"sshd"/ || (sock == 1 && $0 ~ /"systemd"/)) found=1
+                    }
+                    END {exit !found}' <<< "$listeners"; then
                 missing=$port
                 break
             fi
@@ -185,6 +236,79 @@ os_apply_ssh() {
     done
     echo "Port SSH $missing belum siap setelah 10 detik." >&2
     return 1
+}
+
+os_runtime_check() {
+    local feature
+    for feature in "$@"; do
+        case "$feature" in
+            node)
+                os_node_ready || { echo 'Runtime Node.js >= 18 tidak siap.' >&2; return 1; }
+                ;;
+            xray)
+                local xray_bin=''
+                for xray_bin in /usr/local/bin/xray /usr/bin/xray; do
+                    [[ -x $xray_bin ]] && break
+                done
+                if [[ ! -x $xray_bin ]]; then
+                    echo 'Binary xray tidak tersedia.' >&2
+                    return 1
+                fi
+                if [[ -f /etc/xray/config.json ]] && ! "$xray_bin" run -test -config /etc/xray/config.json >/dev/null 2>&1; then
+                    echo 'Konfigurasi Xray tidak valid.' >&2
+                    return 1
+                fi
+                ;;
+            nginx)
+                nginx -t >/dev/null 2>&1 || { echo 'Konfigurasi Nginx tidak valid.' >&2; return 1; }
+                ;;
+            haproxy)
+                haproxy -c -f /etc/haproxy/haproxy.cfg >/dev/null 2>&1 || { echo 'Konfigurasi HAProxy tidak valid.' >&2; return 1; }
+                ;;
+            fail2ban)
+                if ! command -v fail2ban-client >/dev/null; then
+                    echo 'fail2ban-client tidak tersedia.' >&2
+                    return 1
+                fi
+                fail2ban-client -t >/dev/null 2>&1 || { echo 'Konfigurasi Fail2ban tidak valid.' >&2; return 1; }
+                ;;
+            ssh)
+                sshd -t >/dev/null 2>&1 || { echo 'Konfigurasi OpenSSH tidak valid.' >&2; return 1; }
+                ;;
+            stunnel)
+                if ! command -v stunnel >/dev/null && ! command -v stunnel4 >/dev/null; then
+                    echo 'Binary Stunnel tidak tersedia.' >&2
+                    return 1
+                fi
+                ;;
+            *)
+                echo "Pemeriksaan runtime tidak dikenal: $feature" >&2
+                return 1
+                ;;
+        esac
+    done
+}
+
+os_health_check() {
+    local feature unit
+    for feature in "$@"; do
+        case "$feature" in
+            ssh)
+                [[ $(os_service_status ssh) == running ]] || { echo 'Layanan SSH tidak aktif.' >&2; return 1; }
+                ;;
+            dropbear|stunnel4|cron|vnstat|fail2ban|nginx|haproxy|api-backend|geovpn-api)
+                unit=$(os_unit "$feature")
+                systemctl is-active --quiet "$unit" || { echo "Layanan $feature tidak aktif." >&2; return 1; }
+                ;;
+            fail2ban-sshd)
+                fail2ban-client status sshd >/dev/null 2>&1 || { echo 'Jail Fail2ban sshd tidak aktif.' >&2; return 1; }
+                ;;
+            *)
+                echo "Pemeriksaan layanan tidak dikenal: $feature" >&2
+                return 1
+                ;;
+        esac
+    done
 }
 
 os_stage_scripts() {

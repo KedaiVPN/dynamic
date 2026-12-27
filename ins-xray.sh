@@ -143,11 +143,7 @@ echo iptables-persistent iptables-persistent/autosave_v6 boolean true | debconf-
 os_install_required iptables iptables-persistent curl socat xz-utils wget gnupg dnsutils \
     lsb-release cron ntpdate chrony pwgen openssl netcat unzip python3 make git || exit 1
 command -v dig >/dev/null && command -v nc >/dev/null || exit 1
-if command -v ntpdate >/dev/null; then
-    ntpdate -u pool.ntp.org || echo 'Sinkronisasi dilanjutkan oleh chrony.' >&2
-elif command -v ntpsec-ntpdate >/dev/null; then
-    ntpsec-ntpdate -u pool.ntp.org || echo 'Sinkronisasi dilanjutkan oleh chrony.' >&2
-fi
+os_sync_clock || echo 'Sinkronisasi dilanjutkan oleh chrony.' >&2
 timedatectl set-ntp true
 #systemctl enable chronyd && systemctl restart chronyd
 systemctl enable chrony && os_service_restart chrony || exit 1

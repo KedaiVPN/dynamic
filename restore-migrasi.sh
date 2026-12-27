@@ -267,7 +267,12 @@ done
 # Clean up & Restart services
 rm -f "$TMP_FILE"
 echo "[ INFO ] Menyimpan konfigurasi dan merestart service..."
-systemctl restart ssh > /dev/null 2>&1
+if [[ -r /usr/local/lib/dynamic/osCompat.sh ]]; then
+    source /usr/local/lib/dynamic/osCompat.sh
+    os_service_restart ssh > /dev/null 2>&1 || systemctl restart ssh > /dev/null 2>&1
+else
+    systemctl restart ssh > /dev/null 2>&1
+fi
 systemctl restart xray > /dev/null 2>&1
 service cron restart > /dev/null 2>&1
 
