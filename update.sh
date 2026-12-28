@@ -841,6 +841,15 @@ F2BEOF
     systemctl enable fail2ban >/dev/null 2>&1 || true
     os_runtime_check fail2ban || exit 1
     os_service_restart fail2ban || exit 1
+    f2b_ready=0
+    for attempt in {1..30}; do
+        if fail2ban-client status sshd >/dev/null 2>&1; then
+            f2b_ready=1
+            break
+        fi
+        sleep 1
+    done
+    [[ $f2b_ready == 1 ]] || { echo 'Fail2ban belum siap setelah restart.' >&2; exit 1; }
     os_health_check fail2ban fail2ban-sshd || exit 1
 else
     echo "Konfigurasi Fail2ban tidak tersedia." >&2

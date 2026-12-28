@@ -167,7 +167,7 @@ clear && printf '\033[3J'
 fi
 
 os_stage_scripts \
-    update.sh:d8fab1cf0b20d6a64ef2e965ba2580432d082c2dc71047b5a9c3eb2e4743f4e4 \
+    update.sh:935e3ef963148448fe3ba5bd22ce05d2c20ea228c579e7b117d087d608cf30a2 \
     menu4.sh:0e20f4d6b1b0d6cc17899261cd58af9e5d762ab068fcfd1d9910a5d8569f3149 \
     cek-lisensi.sh:995279d2c15322de1c23a8c7bcef5c55177a28325f39b555d4260465324a0ecb \
     running.sh:be034fde2d704c149309c93b32d8066de8770bbca99089b44dde9a404e1ff74b \
