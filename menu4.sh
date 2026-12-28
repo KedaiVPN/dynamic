@@ -252,8 +252,16 @@ mkdir -p /etc/xray
 /root/.acme.sh/acme.sh --upgrade || true
 /root/.acme.sh/acme.sh --upgrade --auto-upgrade || true
 /root/.acme.sh/acme.sh --set-default-ca --server letsencrypt || true
-# ec-384: keylength ECDSA yang direkomendasikan Let's Encrypt; ec-256 ditolak acme.sh 3.1.x tanpa --force.
-/root/.acme.sh/acme.sh --issue -d "$domain" --standalone -k ec-384
+# ec-384: keylength ECDSA yang direkomendasikan Let's Encrypt sekarang.
+# Server lama dengan domain key ec-256/RSA di path _ecc akan ditolak acme.sh
+# ("Domain key exists") saat panjang kunci berubah, jadi renew memakai --force
+# hanya bila kunci tersimpan bukan ec-384.
+acme_conf="/root/.acme.sh/${domain}_ecc/${domain}.conf"
+issue_args=(--issue -d "$domain" --standalone -k ec-384)
+if [ -f "$acme_conf" ] && ! grep -Eq "^Le_Keylength=['\"]?ec-384['\"]?$" "$acme_conf"; then
+    issue_args+=(--force)
+fi
+/root/.acme.sh/acme.sh "${issue_args[@]}"
 issue_status=$?
 # 0 = terbit/berhasil, 2 = cert masih valid dan dilewati (bukan kegagalan).
 if [ "$issue_status" -ne 0 ] && [ "$issue_status" -ne 2 ]; then

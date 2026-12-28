@@ -167,8 +167,8 @@ clear && printf '\033[3J'
 fi
 
 os_stage_scripts \
-    update.sh:41388ec4f554997a13fdb0f21fde6521432a87e815fbba4ce4a136b9922c317d \
-    menu4.sh:ae86dc257132987666b9690011b3f5d62aac5c23cda326f0a0d77c7e93b904af \
+    update.sh:d8fab1cf0b20d6a64ef2e965ba2580432d082c2dc71047b5a9c3eb2e4743f4e4 \
+    menu4.sh:0e20f4d6b1b0d6cc17899261cd58af9e5d762ab068fcfd1d9910a5d8569f3149 \
     cek-lisensi.sh:995279d2c15322de1c23a8c7bcef5c55177a28325f39b555d4260465324a0ecb \
     running.sh:be034fde2d704c149309c93b32d8066de8770bbca99089b44dde9a404e1ff74b \
     restart.sh:b6b47f69494b15b5078b63b4e4b5bfce110df624f74836cce4d83a48c2eee143 \
@@ -340,10 +340,17 @@ done
 kill $(lsof -t -i:80) >/dev/null 2>&1 || true
 
 # ec-384 adalah keylength ECDSA yang direkomendasikan Let's Encrypt sekarang.
+# Server lama dengan domain key ec-256/RSA di path _ecc membutuhkan --force
+# agar acme.sh mau menimpa domain key saat panjang kunci berubah.
+acme_conf="/root/.acme.sh/${domain}_ecc/${domain}.conf"
+issue_args=(--issue -d "$domain" --standalone -k ec-384)
+if [ -f "$acme_conf" ] && ! grep -Eq "^Le_Keylength=['\"]?ec-384['\"]?$" "$acme_conf"; then
+    issue_args+=(--force)
+fi
 # '|| issue_status=$?' wajib: setup.sh berjalan dengan set -e, jadi tanpa itu
 # acme.sh exit 2 (cert masih valid) langsung mematikan instalasi.
 issue_status=0
-/root/.acme.sh/acme.sh --issue -d "$domain" --standalone -k ec-384 || issue_status=$?
+/root/.acme.sh/acme.sh "${issue_args[@]}" || issue_status=$?
 # 0 = terbit/berhasil, 2 = cert masih valid dan dilewati (bukan kegagalan).
 if [ "$issue_status" -ne 0 ] && [ "$issue_status" -ne 2 ]; then
     echo -e "\033[0;31m[ ERROR ]\033[0m Gagal menerbitkan sertifikat SSL untuk domain ${domain} (acme.sh exit ${issue_status})."

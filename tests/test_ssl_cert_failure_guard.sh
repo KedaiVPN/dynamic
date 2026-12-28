@@ -30,7 +30,12 @@ build_harness() {
 #!/usr/bin/env bash
 # Sandbox: semua tulisan cert diarahkan ke \$SANDBOX_XRAY, bukan /etc/xray asli.
 case "\$*" in
-  *--issue*) exit $acme_exit ;;
+  *--issue*)
+    if [ "\$ACME_REQUIRE_FORCE" = "1" ] && [[ "\$*" != *--force* ]]; then
+      echo "Domain key exists, do you want to overwrite it?" >&2
+      exit 1
+    fi
+    exit $acme_exit ;;
   *--installcert*) [ "$cert_present" = "1" ] || exit 1; printf 'CERT\n' > "\$SANDBOX_XRAY/xray.crt"; printf 'KEY\n' > "\$SANDBOX_XRAY/xray.key"; exit 0 ;;
 esac
 exit 0
@@ -49,7 +54,7 @@ STUB
 
     # Arahkan path absolut script ke sandbox lewat prefiks dir.
     local block
-    block=$(extract_setup_ssl | sed "s#/root/#$dir/root/#g; s#/etc/xray/#$dir/etc/xray/#g")
+    block=$(extract_setup_ssl | sed "s#/root/#$dir/root/#g; s#/etc/xray#$dir/etc/xray#g")
     cat > "$dir/run.sh" <<RUN
 #!/usr/bin/env bash
 set -e
@@ -104,5 +109,18 @@ if grep -v '^[[:space:]]*#' "$ROOT/menu4.sh" | grep -q -- '-k ec-256'; then
     fail "menu4.sh masih memakai ec-256"
 fi
 ok "menu4.sh melaporkan kegagalan renew dan haproxy"
+
+# 7. Domain key lama (ec-256) -> setup.sh harus menambahkan --force.
+dir=$(build_harness 0 1)
+mkdir -p "$dir/root/.acme.sh/test.alternate-ai.my.id_ecc"
+printf "Le_Keylength='ec-256'\n" > "$dir/root/.acme.sh/test.alternate-ai.my.id_ecc/test.alternate-ai.my.id.conf"
+out=$(cd "$dir" && ACME_REQUIRE_FORCE=1 ./run.sh 2>&1) || fail "setup.sh gagal menimpa domain key ec-256 (--force tidak dipakai)"
+grep -q REACHED_END <<<"$out" || fail "setup.sh tidak selesai saat migrasi domain key"
+ok "setup.sh memakai --force saat domain key lama ec-256"
+
+# 8. menu4.sh juga harus menambahkan --force untuk domain key bukan ec-384.
+grep -q 'issue_args+=(--force)' "$ROOT/menu4.sh" || fail "menu4.sh tidak menambahkan --force"
+grep -q 'Le_Keylength' "$ROOT/menu4.sh" || fail "menu4.sh tidak memeriksa Le_Keylength"
+ok "menu4.sh menambahkan --force saat domain key bukan ec-384"
 
 printf 'PASS: SSL failure guard (%d cek)\n' "$PASS"

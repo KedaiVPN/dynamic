@@ -104,7 +104,7 @@ printf '%s  %s\n' "$OS_DIGEST" "$OS_STAGE/osCompat.sh" | sha256sum -c --status &
 }
 source "$OS_STAGE/osCompat.sh" && os_preflight || exit 1
 os_stage_scripts \
-    menu4.sh:ae86dc257132987666b9690011b3f5d62aac5c23cda326f0a0d77c7e93b904af \
+    menu4.sh:0e20f4d6b1b0d6cc17899261cd58af9e5d762ab068fcfd1d9910a5d8569f3149 \
     cek-lisensi.sh:995279d2c15322de1c23a8c7bcef5c55177a28325f39b555d4260465324a0ecb \
     running.sh:be034fde2d704c149309c93b32d8066de8770bbca99089b44dde9a404e1ff74b \
     restart.sh:b6b47f69494b15b5078b63b4e4b5bfce110df624f74836cce4d83a48c2eee143 \
