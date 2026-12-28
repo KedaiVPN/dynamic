@@ -167,7 +167,7 @@ clear && printf '\033[3J'
 fi
 
 os_stage_scripts \
-    update.sh:935e3ef963148448fe3ba5bd22ce05d2c20ea228c579e7b117d087d608cf30a2 \
+    update.sh:a3933e41a6c856503c13fc984d6770a1113564053625368ef1ca60780d4ea4eb \
     menu4.sh:0e20f4d6b1b0d6cc17899261cd58af9e5d762ab068fcfd1d9910a5d8569f3149 \
     cek-lisensi.sh:995279d2c15322de1c23a8c7bcef5c55177a28325f39b555d4260465324a0ecb \
     running.sh:be034fde2d704c149309c93b32d8066de8770bbca99089b44dde9a404e1ff74b \
@@ -175,7 +175,8 @@ os_stage_scripts \
     install-api.sh:64f8eac857e7b26b636c50459fa9ea3510a3c7d6090f1a7fed65dad5a154a95c \
     vnstat.sh:2f29516404a8bd2da664ce881de2fa7e1199135585cfabeaf0ec0004140a0b82 \
     ssh-vpn.sh:0d77ef270d6150cc2acdbbf921a75c2db7455b8b4a3bfb82a0b3753c1c7c473f \
-    ins-xray.sh:e7e52fe9a38ff7a60167867d798834a171f5d19e04b7b2f6f232718fd6a8399e || exit 1
+    ins-xray.sh:de31b0dfdd9756973aa827de3de8bf3f48f4db6e2864f20a5b833b8aef641c58 \
+    ssl-renew.sh:d208b67819f872a48ee3bd43f7be2e055d57782319824658e2e715369145b8d2 || exit 1
 core_packages=(dpkg psmisc socat jq python3 tmux bzip2 gzip coreutils wget screen rsyslog
     net-tools zip unzip curl sed bc dos2unix dropbear fail2ban python3-systemd python3-pyinotify
     whois vnstat libsqlite3-dev libreadline-dev zlib1g-dev libssl-dev dirmngr gnupg easy-rsa git

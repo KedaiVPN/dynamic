@@ -108,8 +108,9 @@ os_stage_scripts \
     cek-lisensi.sh:995279d2c15322de1c23a8c7bcef5c55177a28325f39b555d4260465324a0ecb \
     running.sh:be034fde2d704c149309c93b32d8066de8770bbca99089b44dde9a404e1ff74b \
     restart.sh:b6b47f69494b15b5078b63b4e4b5bfce110df624f74836cce4d83a48c2eee143 \
-    install-api.sh:64f8eac857e7b26b636c50459fa9ea3510a3c7d6090f1a7fed65dad5a154a95c || exit 1
-os_files=(/usr/bin/menu /usr/local/bin/cek-lisensi "$OS_LIB" /usr/bin/running /usr/bin/restart /usr/bin/install-api /usr/bin/update
+    install-api.sh:64f8eac857e7b26b636c50459fa9ea3510a3c7d6090f1a7fed65dad5a154a95c \
+    ssl-renew.sh:d208b67819f872a48ee3bd43f7be2e055d57782319824658e2e715369145b8d2 || exit 1
+os_files=(/usr/bin/menu /usr/local/bin/cek-lisensi "$OS_LIB" /usr/bin/running /usr/bin/restart /usr/bin/install-api /usr/bin/update /usr/local/bin/ssl_renew.sh
     /etc/default/dropbear /etc/haproxy/haproxy.cfg /etc/systemd/system/haproxy.service.d/override.conf
     /etc/ssh/sshd_config /etc/ssh/sshd_config.d/60-cloudimg-settings.conf /etc/fail2ban/jail.local
     /etc/nginx/conf.d/00-realip-cf.conf /etc/nginx/conf.d/xray.conf /etc/nginx/conf.d/xray-custom-paths.inc
@@ -119,6 +120,7 @@ OS_COMMITTED=0
 trap 'if [[ $OS_COMMITTED == 0 ]]; then os_restore "${os_files[@]}"; fi; rm -rf -- "$OS_STAGE"' EXIT
 mkdir -p /usr/local/lib/dynamic && os_publish osCompat.sh "$OS_LIB" 644 || exit 1
 os_publish install-api.sh /usr/bin/install-api 755 || exit 1
+os_publish ssl-renew.sh /usr/local/bin/ssl_renew.sh 755 || exit 1
 os_ensure_node || exit 1
 os_runtime_check node || exit 1
 
@@ -413,6 +415,12 @@ sed -i '/root \/usr\/bin\/backup/d' /etc/crontab
 # Hapus auto-reboot paksa dari instalasi lama
 sed -i '/root reboot/d' /etc/crontab
 sed -i '/root \/usr\/bin\/reboot/d' /etc/crontab
+
+echo -e "[ ${GREEN}INFO${NC} ] Memastikan cron auto-renew SSL..."
+{
+    crontab -l 2>/dev/null | grep -v 'ssl_renew.sh' || true
+    echo "15 03 */3 * * /usr/local/bin/ssl_renew.sh"
+} | crontab -
 
 os_exim_loopback || echo "Peringatan: periksa konfigurasi loopback Exim4." >&2
 os_service_restart cron || exit 1

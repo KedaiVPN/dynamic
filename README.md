@@ -31,6 +31,8 @@ Updater menyimpan salinan berkas kompatibilitas di `/root/.dynamic-compat.*` dan
 
 Catatan: `acme.sh` memakai Let's Encrypt produksi. Bila domain sudah mencapai rate limit Let's Encrypt, gunakan CA staging untuk pengujian atau tunggu jendela rate limit berakhir. Pesan kegagalan SSL tidak selalu berarti DNS/port 80 salah; periksa log `acme.sh`.
 
+Auto-renew SSL dipasang di `/usr/local/bin/ssl_renew.sh` dengan cron `15 03 */3 * *` (tiap 3 hari pukul 03:15). Script hanya menghentikan nginx/xray/pemakai port 80 bila sertifikat tersisa <= 30 hari atau domain key masih bukan ec-384, lalu menjalankan alur yang sama dengan renew manual: terbitkan ec-384, pasang ulang sertifikat, bentuk ulang `/etc/xray/xray.pem`, dan restart HAProxy. Log ada di `/root/renew_ssl.log`.
+
 <h2 align="center">Network VPN</h2>
 
 <h2 align="center">

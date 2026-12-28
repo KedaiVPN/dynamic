@@ -563,16 +563,18 @@ END
     systemctl restart ws-stunnel
 fi
 
-# nginx renew ssl
-echo -n '#!/bin/bash
-/etc/init.d/nginx stop
-/etc/init.d/xray stop
-"/root/.acme.sh"/acme.sh --cron --home "/root/.acme.sh" &> /root/renew_ssl.log
-/etc/init.d/nginx start
-/etc/init.d/xray start
-' > /usr/local/bin/ssl_renew.sh
-chmod +x /usr/local/bin/ssl_renew.sh
-if ! grep -q 'ssl_renew.sh' /var/spool/cron/crontabs/root;then (crontab -l;echo "15 03 */3 * * /usr/local/bin/ssl_renew.sh") | crontab;fi
+# Auto renew SSL (logika mengikuti renew manual di menu4.sh)
+if [ -f "$(dirname "${BASH_SOURCE[0]}")/ssl-renew.sh" ]; then
+    install -m 755 "$(dirname "${BASH_SOURCE[0]}")/ssl-renew.sh" /usr/local/bin/ssl_renew.sh || exit 1
+else
+    download_with_retry "https://raw.githubusercontent.com/KedaiVPN/dynamic/main/ssl-renew.sh" "/usr/local/bin/ssl_renew.sh" || exit 1
+    bash -n /usr/local/bin/ssl_renew.sh || exit 1
+    chmod +x /usr/local/bin/ssl_renew.sh
+fi
+{
+    crontab -l 2>/dev/null | grep -v 'ssl_renew.sh' || true
+    echo "15 03 */3 * * /usr/local/bin/ssl_renew.sh"
+} | crontab -
 
 
 # Fixed Ports for Stability
